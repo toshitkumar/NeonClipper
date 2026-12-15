@@ -1,3 +1,4 @@
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -7,7 +8,11 @@ import onnxruntime as ort
 from insightface.app import FaceAnalysis
 from insightface.model_zoo import get_model
 
-MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+MODELS_DIR = (
+    (Path(sys.executable).resolve().parent / "models")
+    if getattr(sys, "frozen", False)
+    else (Path(__file__).resolve().parent.parent / "models")
+)
 INSWAPPER_PATH = MODELS_DIR / "inswapper_128.onnx"
 
 _FACE_APP: Optional[FaceAnalysis] = None

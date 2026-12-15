@@ -4,6 +4,10 @@ __pycache__/
 downloads/
 outputs/
 models/
+dist/
+build/
+dist_installer/
+*.spec
 *.onnx
 *.mp4
 *.mkv
