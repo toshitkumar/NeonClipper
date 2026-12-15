@@ -3,24 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NeonClipper — Facecam Remover &amp; Gameplay Studio</title>
+  <title>NeonClipper Studio — AI Face Swap, Facecam Remover &amp; Voice Studio</title>
   <style>
     :root {
-      --bg: #0a0d14;
-      --panel: #121723;
-      --panel-2: #181f30;
-      --border: #253047;
+      --bg: #070910;
+      --panel: rgba(16, 21, 34, 0.88);
+      --panel-2: #131929;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-glow: rgba(0, 229, 255, 0.35);
       --neon: #00e5ff;
-      --pink: #ff2442;
-      --text: #eef2ff;
+      --blue: #3b82f6;
+      --pink: #ff2455;
+      --text: #f1f5f9;
       --muted: #94a3b8;
-      --ok: #10b981;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top right, #131c31 0%, var(--bg) 55%);
+      background:
+        radial-gradient(900px 500px at 85% -10%, rgba(0, 229, 255, 0.14), transparent 60%),
+        radial-gradient(800px 500px at 10% 10%, rgba(255, 36, 85, 0.10), transparent 55%),
+        var(--bg);
       color: var(--text);
       min-height: 100vh;
     }
@@ -28,13 +32,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 16px 28px;
+      padding: 14px 28px;
       border-bottom: 1px solid var(--border);
-      background: rgba(10, 13, 20, 0.85);
-      backdrop-filter: blur(10px);
+      background: rgba(7, 9, 16, 0.82);
+      backdrop-filter: blur(14px);
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 30;
     }
     .brand {
       display: flex;
@@ -42,109 +46,134 @@
       gap: 12px;
       font-weight: 800;
       font-size: 20px;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.6px;
+    }
+    .logo-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--neon);
+      box-shadow: 0 0 14px var(--neon);
     }
     .brand-badge {
-      background: linear-gradient(135deg, var(--neon), #3b82f6);
-      color: #06101c;
+      background: linear-gradient(135deg, var(--neon), var(--blue));
+      color: #04101a;
       padding: 4px 10px;
       border-radius: 8px;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 800;
+      letter-spacing: 0.8px;
     }
     .handle-pill {
-      background: rgba(255, 36, 66, 0.14);
-      border: 1px solid rgba(255, 36, 66, 0.5);
-      color: #ff6b81;
+      background: rgba(255, 36, 85, 0.12);
+      border: 1px solid rgba(255, 36, 85, 0.45);
+      color: #ff6b8b;
       padding: 6px 14px;
       border-radius: 999px;
       font-size: 13px;
       font-weight: 700;
     }
     main {
-      max-width: 1280px;
+      max-width: 1340px;
       margin: 0 auto;
       padding: 24px;
       display: grid;
-      grid-template-columns: 1.35fr 1fr;
+      grid-template-columns: 1.3fr 1fr;
       gap: 22px;
     }
-    @media (max-width: 980px) {
+    @media (max-width: 1020px) {
       main { grid-template-columns: 1fr; }
     }
     .card {
       background: var(--panel);
+      backdrop-filter: blur(12px);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
       padding: 20px;
-      box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+      transition: border-color 0.2s ease;
     }
-    h2 {
+    .card:hover { border-color: rgba(148, 163, 184, 0.24); }
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       margin: 0 0 14px 0;
-      font-size: 15px;
+      font-size: 14px;
+      font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.9px;
+      color: #e2e8f0;
+    }
+    .step-num {
+      background: rgba(0, 229, 255, 0.14);
       color: var(--neon);
+      border: 1px solid rgba(0, 229, 255, 0.35);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 800;
     }
     .row { display: flex; gap: 10px; align-items: center; }
-    .col { display: flex; flex-direction: column; gap: 10px; }
-    input[type="text"], input[type="number"], select {
+    .col { display: flex; flex-direction: column; gap: 12px; }
+    input[type="text"], input[type="number"], select, textarea {
       width: 100%;
       background: var(--panel-2);
       border: 1px solid var(--border);
       color: var(--text);
       padding: 10px 12px;
       border-radius: 10px;
-      font-size: 14px;
+      font-size: 13.5px;
+      font-family: inherit;
       outline: none;
+      transition: border-color 0.15s ease;
     }
-    input:focus, select:focus { border-color: var(--neon); }
+    input:focus, select:focus, textarea:focus { border-color: var(--neon); }
     button {
       background: linear-gradient(135deg, var(--neon), #0ea5e9);
-      color: #05111d;
+      color: #04101a;
       border: none;
       padding: 10px 16px;
       border-radius: 10px;
       font-weight: 700;
-      font-size: 14px;
+      font-size: 13.5px;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 0.1s ease, opacity 0.15s ease;
+      transition: transform 0.1s ease, opacity 0.15s ease, box-shadow 0.2s ease;
     }
-    button:hover { opacity: 0.92; }
+    button:hover { opacity: 0.93; box-shadow: 0 4px 16px rgba(0, 229, 255, 0.25); }
     button:active { transform: scale(0.98); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
     button.secondary {
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
     }
+    button.secondary:hover { border-color: var(--neon); box-shadow: none; }
     button.danger {
       background: linear-gradient(135deg, var(--pink), #e11d48);
       color: #fff;
     }
+    button.danger:hover { box-shadow: 0 6px 22px rgba(255, 36, 85, 0.35); }
     .canvas-wrap {
       position: relative;
       width: 100%;
-      background: #05070c;
-      border: 1px dashed var(--border);
-      border-radius: 12px;
+      background: #04060b;
+      border: 1px dashed rgba(148, 163, 184, 0.22);
+      border-radius: 14px;
       overflow: hidden;
       min-height: 320px;
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    canvas {
-      max-width: 100%;
-      display: block;
-      cursor: crosshair;
-    }
+    canvas { max-width: 100%; display: block; cursor: crosshair; }
     .placeholder {
       color: var(--muted);
       font-size: 14px;
       text-align: center;
-      padding: 40px 20px;
+      padding: 40px 24px;
+      line-height: 1.6;
     }
     .legend {
       display: flex;
@@ -153,20 +182,21 @@
       color: var(--muted);
       margin-top: 10px;
       flex-wrap: wrap;
+      align-items: center;
     }
     .dot {
       display: inline-block;
       width: 10px;
       height: 10px;
       border-radius: 3px;
-      margin-right: 5px;
+      margin-right: 6px;
     }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 5px; }
     .progress-bar {
       width: 100%;
-      height: 10px;
+      height: 8px;
       background: var(--panel-2);
       border-radius: 999px;
       overflow: hidden;
@@ -175,41 +205,93 @@
     .progress-fill {
       height: 100%;
       width: 0%;
-      background: linear-gradient(90deg, var(--neon), #3b82f6);
+      background: linear-gradient(90deg, var(--neon), var(--blue));
       transition: width 0.25s ease;
     }
-    .status-text { font-size: 13px; color: var(--muted); margin-top: 6px; }
+    .status-text { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+    .sub-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
     .sub-preview {
       width: 100%;
-      border-radius: 12px;
+      border-radius: 10px;
       border: 1px solid var(--border);
       background: #0e111a;
       display: block;
+    }
+    .live-preview-wrap {
+      margin-top: 12px;
+      background: #05070c;
+      border: 1px solid var(--border-glow);
+      border-radius: 12px;
+      padding: 10px;
+      display: none;
+    }
+    .live-preview-wrap img {
+      width: 100%;
+      max-height: 300px;
+      object-fit: contain;
+      border-radius: 8px;
+      display: block;
+    }
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      color: #ff6b8b;
+      margin-bottom: 6px;
+      letter-spacing: 0.6px;
+    }
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--pink);
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    .face-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--neon);
+      display: none;
     }
     video {
       width: 100%;
       border-radius: 12px;
       background: #000;
-      margin-top: 12px;
+      margin-top: 10px;
+      max-height: 460px;
     }
-    .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
     .presets button { padding: 6px 10px; font-size: 12px; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
+      <span class="logo-dot"></span>
       <span>NEONCLIPPER</span>
-      <span class="brand-badge">FACECAM REMOVER</span>
+      <span class="brand-badge">PRO AI STUDIO</span>
     </div>
     <div class="handle-pill" id="headerHandle">@TechwithToshit</div>
   </header>
 
   <main>
-    <!-- LEFT COLUMN: SOURCE & INTERACTIVE CANVAS -->
+    <!-- LEFT COLUMN: SOURCE, INTERACTIVE CANVAS & OUTPUT -->
     <div class="col" style="gap: 18px;">
       <div class="card">
-        <h2>1. Video Source (YouTube or Local File)</h2>
+        <div class="card-title"><span class="step-num">01</span> Video Source (YouTube or Local File)</div>
         <div class="row" style="margin-bottom: 10px;">
           <input type="text" id="ytUrl" placeholder="Paste YouTube URL (video or Shorts)..." />
           <button id="fetchBtn" onclick="fetchYouTube()">Fetch Video</button>
@@ -225,62 +307,85 @@
       </div>
 
       <div class="card">
-        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-          <h2 style="margin:0;">2. Facecam Box &amp; Gameplay Preview</h2>
-          <div class="row">
-            <button class="secondary" id="redetectBtn" onclick="redetectFacecam()" disabled>Auto-Detect Facecam</button>
-          </div>
+        <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+          <div class="card-title" style="margin:0;"><span class="step-num">02</span> Facecam Box &amp; Gameplay Preview</div>
+          <button class="secondary" id="redetectBtn" onclick="redetectFacecam()" disabled>Auto-Detect Facecam</button>
         </div>
 
-        <div class="canvas-wrap" id="canvasWrap">
+        <div class="canvas-wrap">
           <div class="placeholder" id="canvasPlaceholder">
             Fetch a YouTube video or upload a file to preview &amp; select the facecam area.<br/>
-            You can also drag directly on the frame to adjust the red facecam box.
+            Drag directly on the video frame to adjust the red facecam box.
           </div>
           <canvas id="previewCanvas" style="display:none;"></canvas>
         </div>
 
         <div class="legend">
-          <span><span class="dot" style="background:#ff2442;"></span>Facecam Box (to remove)</span>
+          <span><span class="dot" style="background:#ff2455;"></span>Facecam Box</span>
           <span><span class="dot" style="background:#00e5ff;"></span>Clean Gameplay Crop</span>
-          <span id="videoMetaText" style="margin-left:auto;"></span>
+          <span id="videoMetaText" style="margin-left:auto; color:var(--neon); font-weight:600;"></span>
         </div>
 
         <div class="presets">
-          <button class="secondary" onclick="setCorner('top-left')">Top-Left Cam</button>
-          <button class="secondary" onclick="setCorner('top-right')">Top-Right Cam</button>
-          <button class="secondary" onclick="setCorner('bottom-left')">Bottom-Left Cam</button>
-          <button class="secondary" onclick="setCorner('bottom-right')">Bottom-Right Cam</button>
+          <button class="secondary" onclick="setCorner('top-left')">Top-Left</button>
+          <button class="secondary" onclick="setCorner('top-right')">Top-Right</button>
+          <button class="secondary" onclick="setCorner('bottom-left')">Bottom-Left</button>
+          <button class="secondary" onclick="setCorner('bottom-right')">Bottom-Right</button>
           <button class="secondary" onclick="scrubFrame(-5)">-5s Frame</button>
           <button class="secondary" onclick="scrubFrame(5)">+5s Frame</button>
         </div>
       </div>
 
       <div class="card" id="outputCard" style="display:none;">
-        <h2>Final Gameplay Output</h2>
+        <div class="card-title"><span class="step-num">OUT</span> Final Gameplay Output</div>
         <video id="outputVideo" controls></video>
         <div class="row" style="margin-top: 12px;">
           <a id="downloadLink" href="#" download style="text-decoration:none; width:100%;">
-            <button style="width:100%;">Download Gameplay MP4</button>
+            <button style="width:100%; padding:12px;">Download Final MP4</button>
           </a>
         </div>
       </div>
     </div>
 
-    <!-- RIGHT COLUMN: SETTINGS & RENDER -->
+    <!-- RIGHT COLUMN: FACE SWAP, VOICE, SUBSCRIBE & LIVE RENDER -->
     <div class="col" style="gap: 18px;">
       <div class="card">
-        <h2>3. Facecam Removal &amp; Clip Trim</h2>
+        <div class="card-title"><span class="step-num">03</span> Mode, AI Face Swap &amp; Metadata</div>
         <div class="col">
           <div>
-            <label>Removal Mode</label>
+            <label>Processing Mode</label>
             <select id="removalMode" onchange="updateCropPreview()">
               <option value="crop_16_9">Smart Crop &amp; Zoom 16:9 (Full Gameplay)</option>
               <option value="crop_9_16">Smart Crop &amp; Zoom 9:16 (YouTube Shorts)</option>
               <option value="crop_auto">Smart Crop Auto (Max Clean Area)</option>
               <option value="blur">Blur &amp; Tint Facecam Box</option>
               <option value="inpaint">Inpaint / Fill Facecam Box</option>
+              <option value="face_swap">AI Realistic Face Swap (Face + Hair)</option>
             </select>
+          </div>
+
+          <div class="sub-box">
+            <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+              <label style="color:var(--neon); font-weight:700; margin:0;">Replacement Face Photo (AI Face Swap)</label>
+              <img id="faceThumb" class="face-thumb" alt="Face" />
+            </div>
+            <div class="row">
+              <input type="file" id="faceFileInput" accept="image/*" style="font-size:12px; color:var(--muted);" />
+              <button class="secondary" onclick="uploadFacePhoto()">Upload Face</button>
+            </div>
+            <div style="margin-top:8px;">
+              <label style="margin:0; font-size:12.5px; color:var(--text);">
+                <input type="checkbox" id="swapHair" /> Match Hair Style (Optional — best without headphones)
+              </label>
+            </div>
+            <div style="margin-top:8px;">
+              <label style="margin-bottom:4px;">Face Swap Method</label>
+              <select id="swapMethod">
+                <option value="ai_blend" selected>AI Realistic Face + Hair + Live Expressions &amp; Lip Sync</option>
+                <option value="exact">100% Exact Static Photo Face + Hair (Tracked)</option>
+              </select>
+            </div>
+            <div class="status-text" id="faceUploadStatus">Upload a clear front-facing photo (auto-selects AI Face Swap).</div>
           </div>
 
           <div class="grid-4">
@@ -291,19 +396,18 @@
           </div>
 
           <div class="grid-2">
-            <div><label>Clip Start (sec, optional)</label><input type="number" id="startSec" min="0" step="0.5" placeholder="0" /></div>
-            <div><label>Clip End (sec, optional)</label><input type="number" id="endSec" min="0" step="0.5" placeholder="Full" /></div>
+            <div><label>Clip Start (sec)</label><input type="number" id="startSec" min="0" step="0.5" placeholder="0" /></div>
+            <div><label>Clip End (sec)</label><input type="number" id="endSec" min="0" step="0.5" placeholder="Full" /></div>
           </div>
 
-          <div class="row" style="margin-top:4px;">
-            <label style="margin:0; font-size:13px; color:var(--text);">
-              <input type="checkbox" id="stripMeta" checked /> Remove All Video Metadata (Title, Encoder, Device, Chapters)
-            </label>
-          </div>
+          <label style="margin:0; font-size:13px; color:var(--text);">
+            <input type="checkbox" id="stripMeta" checked /> Remove All Video Metadata (Title, Encoder, Chapters)
+          </label>
+
           <div>
             <label>Content ID / Fingerprint Change</label>
             <select id="contentIdMode">
-              <option value="subtle" selected>Subtle (2% Micro-Zoom + Color + 1.02x Audio Shift)</option>
+              <option value="subtle" selected>Subtle (2% Micro-Zoom + Color + 1.02x Audio)</option>
               <option value="medium">Medium (4% Micro-Zoom + Color + 1.035x Audio + EQ)</option>
               <option value="off">Off (Original Pixels &amp; Audio)</option>
             </select>
@@ -312,13 +416,57 @@
       </div>
 
       <div class="card">
-        <h2>4. Animated Subscribe Icon</h2>
+        <div class="card-title"><span class="step-num">04</span> Voice Clone, Changer &amp; AI Voiceover</div>
         <div class="col">
-          <div class="row" style="justify-content: space-between;">
-            <label style="margin:0; font-size:13px; color:var(--text);">
-              <input type="checkbox" id="subEnabled" checked /> Enable Animated Subscribe Overlay
-            </label>
+          <div>
+            <label>Voice Mode</label>
+            <select id="voiceMode" onchange="toggleVoicePanel()">
+              <option value="original" selected>Original Video Audio</option>
+              <option value="clone_vc">AI Voice Clone: Convert Video Speech to Sample Voice</option>
+              <option value="clone_tts">AI Voice Clone: Speak Script in Sample Voice</option>
+              <option value="deep_male">Voice Changer: Deep Male</option>
+              <option value="high_female">Voice Changer: High / Female</option>
+              <option value="gamer_crisp">Voice Changer: Crisp Gamer / Broadcast</option>
+              <option value="robotic">Voice Changer: Robotic</option>
+              <option value="ai_dub">AI Neural Voiceover (Preset Voices)</option>
+            </select>
           </div>
+          <div class="sub-box">
+            <label style="color:var(--neon); font-weight:700;">Upload Voice Sample (for AI Voice Clone)</label>
+            <div class="row" style="margin-top:6px;">
+              <input type="file" id="voiceFileInput" accept="audio/*,video/*" style="font-size:12px; color:var(--muted);" />
+              <button class="secondary" onclick="uploadVoiceSample()">Upload Voice</button>
+            </div>
+            <div class="status-text" id="voiceUploadStatus">Upload a 5-20s clear voice clip (MP3/WAV/M4A/MP4) to clone that voice.</div>
+          </div>
+          <div id="aiDubPanel" class="sub-box" style="display:none;">
+            <div class="col">
+              <div id="presetVoiceRow">
+                <label>AI Neural Voice</label>
+                <select id="voiceName">
+                  <option value="en-IN-PrabhatNeural">Prabhat (Indian Male - English)</option>
+                  <option value="en-IN-NeerjaNeural">Neerja (Indian Female - English)</option>
+                  <option value="hi-IN-MadhurNeural">Madhur (Hindi Male)</option>
+                  <option value="hi-IN-SwaraNeural">Swara (Hindi Female)</option>
+                  <option value="en-US-AndrewNeural">Andrew (US Male - Gaming)</option>
+                  <option value="en-US-JennyNeural">Jenny (US Female)</option>
+                </select>
+              </div>
+              <div>
+                <label>Voiceover Script (replaces video audio)</label>
+                <textarea id="voiceScript" rows="3" placeholder="Type Hindi or English commentary here..."></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span class="step-num">05</span> Animated Subscribe Icon</div>
+        <div class="col">
+          <label style="margin:0; font-size:13px; color:var(--text);">
+            <input type="checkbox" id="subEnabled" checked /> Enable Animated Subscribe Overlay
+          </label>
           <div>
             <label>Channel Handle</label>
             <input type="text" id="subHandle" value="@TechwithToshit" onchange="refreshSubPreview()" />
@@ -352,9 +500,9 @@
       <div class="card">
         <div class="col">
           <button id="renderBtn" class="danger" style="width:100%; padding:14px; font-size:15px;" onclick="startRender()" disabled>
-            Remove Facecam &amp; Render Gameplay
+            Render Final Video
           </button>
-          <button id="stripBtn" class="secondary" style="width:100%; padding:11px; font-size:13px;" onclick="stripMetadataOnly()" disabled>
+          <button id="stripBtn" class="secondary" style="width:100%; padding:10px; font-size:13px;" onclick="stripMetadataOnly()" disabled>
             Strip Metadata Only (Instant, No Re-encode)
           </button>
         </div>
@@ -362,12 +510,18 @@
           <div class="progress-bar"><div class="progress-fill" id="renderProgress"></div></div>
           <div class="status-text" id="renderStatus">Starting...</div>
         </div>
+        <div class="live-preview-wrap" id="livePreviewWrap">
+          <div class="live-badge"><span class="live-dot"></span> LIVE RENDER PREVIEW</div>
+          <img id="livePreviewImg" alt="Live Render Frame" />
+        </div>
       </div>
     </div>
   </main>
 
   <script>
     let currentVideoId = null;
+    let currentFaceId = null;
+    let currentVoiceId = null;
     let videoMeta = { width: 1920, height: 1080, duration: 0 };
     let frameImg = new Image();
     let frameTime = 2.0;
@@ -377,6 +531,32 @@
 
     const canvas = document.getElementById("previewCanvas");
     const ctx = canvas.getContext("2d");
+
+    function toggleVoicePanel() {
+      const m = document.getElementById("voiceMode").value;
+      document.getElementById("aiDubPanel").style.display = (m === "ai_dub" || m === "clone_tts") ? "block" : "none";
+      document.getElementById("presetVoiceRow").style.display = m === "ai_dub" ? "block" : "none";
+    }
+
+    async function uploadVoiceSample() {
+      const input = document.getElementById("voiceFileInput");
+      if (!input.files.length) return alert("Please select an audio or video sample.");
+      const form = new FormData();
+      form.append("file", input.files[0]);
+      document.getElementById("voiceUploadStatus").textContent = "Processing voice sample...";
+      const res = await fetch("/api/upload-voice", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        currentVoiceId = null;
+        document.getElementById("voiceUploadStatus").textContent = "Error: " + (data.detail || "Invalid audio");
+        return;
+      }
+      currentVoiceId = data.voice_id;
+      const vm = document.getElementById("voiceMode");
+      if (vm.value !== "clone_tts") vm.value = "clone_vc";
+      toggleVoicePanel();
+      document.getElementById("voiceUploadStatus").textContent = "Voice sample ready (" + data.filename + ")!";
+    }
 
     function refreshSubPreview() {
       const h = document.getElementById("subHandle").value.trim() || "@TechwithToshit";
@@ -402,9 +582,7 @@
         if (!res.ok) throw new Error(data.detail || "Fetch failed");
         pollJob(data.job_id, "source", (job) => {
           document.getElementById("fetchBtn").disabled = false;
-          if (job.status === "done" && job.video) {
-            loadVideoIntoStudio(job.video);
-          }
+          if (job.status === "done" && job.video) loadVideoIntoStudio(job.video);
         });
       } catch (err) {
         document.getElementById("fetchBtn").disabled = false;
@@ -435,9 +613,20 @@
     function pollJob(jobId, prefix, onFinish) {
       const timer = setInterval(async () => {
         const res = await fetch("/api/jobs/" + jobId);
+        if (res.status === 404) {
+          clearInterval(timer);
+          return;
+        }
         const job = await res.json();
         document.getElementById(prefix + "Progress").style.width = (job.progress || 0) + "%";
         document.getElementById(prefix + "Status").textContent = job.message || job.status;
+
+        if (prefix === "render" && job.has_preview) {
+          const wrap = document.getElementById("livePreviewWrap");
+          wrap.style.display = "block";
+          document.getElementById("livePreviewImg").src = `/api/jobs/${jobId}/preview.jpg?t=${Date.now()}`;
+        }
+
         if (job.status === "done" || job.status === "error") {
           clearInterval(timer);
           onFinish(job);
@@ -504,8 +693,8 @@
     }
 
     async function updateCropPreview() {
-      if (!currentVideoId) return;
       const mode = document.getElementById("removalMode").value;
+      if (!currentVideoId) return;
       if (mode.startsWith("crop_")) {
         const res = await fetch(`/api/videos/${currentVideoId}/preview-crop`, {
           method: "POST",
@@ -535,17 +724,15 @@
       const w = +document.getElementById("camW").value;
       const h = +document.getElementById("camH").value;
 
-      // Draw clean gameplay crop box
       if (cropRect) {
         ctx.strokeStyle = "#00e5ff";
         ctx.lineWidth = Math.max(3, canvas.width * 0.003);
         ctx.strokeRect(cropRect.x, cropRect.y, cropRect.w, cropRect.h);
       }
 
-      // Draw facecam box to remove
-      ctx.fillStyle = "rgba(255, 36, 66, 0.25)";
+      ctx.fillStyle = "rgba(255, 36, 85, 0.25)";
       ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = "#ff2442";
+      ctx.strokeStyle = "#ff2455";
       ctx.lineWidth = Math.max(3, canvas.width * 0.0035);
       ctx.strokeRect(x, y, w, h);
     }
@@ -569,14 +756,10 @@
       const scaleY = canvas.height / rect.height;
       const curX = Math.round((e.clientX - rect.left) * scaleX);
       const curY = Math.round((e.clientY - rect.top) * scaleY);
-      const x = Math.max(0, Math.min(dragStart.x, curX));
-      const y = Math.max(0, Math.min(dragStart.y, curY));
-      const w = Math.max(20, Math.abs(curX - dragStart.x));
-      const h = Math.max(20, Math.abs(curY - dragStart.y));
-      document.getElementById("camX").value = x;
-      document.getElementById("camY").value = y;
-      document.getElementById("camW").value = w;
-      document.getElementById("camH").value = h;
+      document.getElementById("camX").value = Math.max(0, Math.min(dragStart.x, curX));
+      document.getElementById("camY").value = Math.max(0, Math.min(dragStart.y, curY));
+      document.getElementById("camW").value = Math.max(20, Math.abs(curX - dragStart.x));
+      document.getElementById("camH").value = Math.max(20, Math.abs(curY - dragStart.y));
       drawCanvas();
     });
 
@@ -587,12 +770,45 @@
       }
     });
 
+    async function uploadFacePhoto() {
+      const input = document.getElementById("faceFileInput");
+      if (!input.files.length) return alert("Please select a face photo.");
+      const thumb = document.getElementById("faceThumb");
+      thumb.src = URL.createObjectURL(input.files[0]);
+      thumb.style.display = "block";
+
+      const form = new FormData();
+      form.append("file", input.files[0]);
+      document.getElementById("faceUploadStatus").textContent = "Validating face & extracting hair mask...";
+      const res = await fetch("/api/upload-face", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        currentFaceId = null;
+        document.getElementById("faceUploadStatus").textContent = "Error: " + (data.detail || "No face found");
+        return;
+      }
+      currentFaceId = data.face_id;
+      document.getElementById("removalMode").value = "face_swap";
+      updateCropPreview();
+      document.getElementById("faceUploadStatus").textContent = "Face + Hair ready (" + data.filename + ")!";
+    }
+
     async function startRender() {
       if (!currentVideoId) return;
+      const mode = document.getElementById("removalMode").value;
+      if (mode === "face_swap" && !currentFaceId) {
+        return alert("Please upload a replacement face photo first.");
+      }
+      const vmode = document.getElementById("voiceMode").value;
+      if ((vmode === "clone_vc" || vmode === "clone_tts") && !currentVoiceId) {
+        return alert("Please upload a voice sample audio file first.");
+      }
+
       document.getElementById("renderBtn").disabled = true;
       document.getElementById("renderProgressWrap").style.display = "block";
       document.getElementById("renderProgress").style.width = "2%";
       document.getElementById("renderStatus").textContent = "Starting render...";
+      document.getElementById("livePreviewWrap").style.display = "none";
 
       const startVal = document.getElementById("startSec").value;
       const endVal = document.getElementById("endSec").value;
@@ -602,7 +818,7 @@
         facecam_y: +document.getElementById("camY").value,
         facecam_w: +document.getElementById("camW").value,
         facecam_h: +document.getElementById("camH").value,
-        removal_mode: document.getElementById("removalMode").value,
+        removal_mode: mode,
         handle: document.getElementById("subHandle").value.trim() || "@TechwithToshit",
         subscribe_enabled: document.getElementById("subEnabled").checked,
         subscribe_position: document.getElementById("subPosition").value,
@@ -611,7 +827,14 @@
         start_sec: startVal !== "" ? +startVal : null,
         end_sec: endVal !== "" ? +endVal : null,
         strip_metadata: document.getElementById("stripMeta").checked,
-        content_id_mode: document.getElementById("contentIdMode").value
+        content_id_mode: document.getElementById("contentIdMode").value,
+        face_id: currentFaceId,
+        swap_hair: document.getElementById("swapHair").checked,
+        swap_method: document.getElementById("swapMethod").value,
+        voice_mode: document.getElementById("voiceMode").value,
+        voice_name: document.getElementById("voiceName").value,
+        voice_script: document.getElementById("voiceScript").value,
+        voice_id: currentVoiceId
       };
 
       const res = await fetch(`/api/videos/${currentVideoId}/process`, {

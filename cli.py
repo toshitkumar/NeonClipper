@@ -17,9 +17,10 @@ def main():
     parser.add_argument(
         "--mode",
         default="crop_16_9",
-        choices=["crop_16_9", "crop_9_16", "crop_auto", "blur", "inpaint"],
-        help="Facecam removal mode (default: crop_16_9)",
+        choices=["crop_16_9", "crop_9_16", "crop_auto", "blur", "inpaint", "face_swap"],
+        help="Facecam removal / face swap mode (default: crop_16_9)",
     )
+    parser.add_argument("--face-image", help="Replacement face photo path (required for --mode face_swap)")
     parser.add_argument("--handle", default="@TechwithToshit", help="Channel handle for subscribe animation")
     parser.add_argument("--no-subscribe", action="store_true", help="Disable subscribe overlay")
     parser.add_argument("--position", default="bottom-center", choices=["bottom-center", "bottom-left", "bottom-right", "top-center"])
@@ -72,6 +73,7 @@ def main():
         end_sec=args.end,
         strip_metadata=not args.keep_metadata,
         content_id_mode=args.content_id,
+        swap_face_path=Path(args.face_image) if args.face_image else None,
     )
 
     out = process_video(

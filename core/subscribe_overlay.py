@@ -106,16 +106,16 @@ class SubscribeOverlayRenderer:
         self.position = position
 
         # Widget dimensions (drawn at 2x or native crisp resolution)
-        self.w = int(540 * self.scale)
-        self.h = int(124 * self.scale)
+        self.w = int(590 * self.scale)
+        self.h = int(112 * self.scale)
         self.pad_y = int(32 * self.scale)  # extra vertical space for slide + sparkles
         self.canvas_w = self.w + int(40 * self.scale)
         self.canvas_h = self.h + self.pad_y * 2
 
-        self.font_handle = _load_font(int(24 * self.scale), bold=True)
+        self.font_handle = _load_font(int(23 * self.scale), bold=True)
         self.font_sub = _load_font(int(14 * self.scale), bold=False)
-        self.font_btn = _load_font(int(18 * self.scale), bold=True)
-        self.font_avatar = _load_font(int(28 * self.scale), bold=True)
+        self.font_btn = _load_font(int(16 * self.scale), bold=True)
+        self.font_avatar = _load_font(int(26 * self.scale), bold=True)
 
         self._cycle_frames: List[Tuple[np.ndarray, np.ndarray]] = []
         self._build_cycle_cache()
@@ -131,7 +131,7 @@ class SubscribeOverlayRenderer:
             alpha_mul = p
             y_offset = (1.0 - p) * 36 * self.scale
         elif t > self.cycle_duration - 0.55:
-            p = _ease_in_cubic((self.cycle_duration - t) / 0.55)
+            p = _ease_in_cubic((t - (self.cycle_duration - 0.55)) / 0.55)
             alpha_mul = 1.0 - p
             y_offset = p * 36 * self.scale
         else:
@@ -183,17 +183,18 @@ class SubscribeOverlayRenderer:
             anchor="mm",
         )
 
-        # Handle & Subtitle text
+        # Handle & Subtitle text (vertically centered in pill)
         text_x = av_cx + av_r + int(16 * self.scale)
+        mid_y = box_y + self.h // 2
         draw.text(
-            (text_x, box_y + int(32 * self.scale)),
+            (text_x, mid_y - int(14 * self.scale)),
             self.handle,
             font=self.font_handle,
             fill=(255, 255, 255, int(255 * alpha_mul)),
             anchor="lm",
         )
         draw.text(
-            (text_x, box_y + int(62 * self.scale)),
+            (text_x, mid_y + int(16 * self.scale)),
             self.subtitle,
             font=self.font_sub,
             fill=(165, 220, 240, int(230 * alpha_mul)),
@@ -209,9 +210,9 @@ class SubscribeOverlayRenderer:
         elif 1.60 <= t < 1.80:
             btn_scale = 1.06 - 0.06 * ((t - 1.60) / 0.20)
 
-        btn_w = int(152 * self.scale * btn_scale)
+        btn_w = int(168 * self.scale * btn_scale)
         btn_h = int(46 * self.scale * btn_scale)
-        btn_cx = box_x + self.w - int(96 * self.scale)
+        btn_cx = box_x + self.w - int(104 * self.scale)
         btn_cy = box_y + self.h // 2
         bx0, by0 = btn_cx - btn_w // 2, btn_cy - btn_h // 2
         bx1, by1 = btn_cx + btn_w // 2, btn_cy + btn_h // 2
@@ -231,7 +232,7 @@ class SubscribeOverlayRenderer:
             fill=btn_color,
         )
         draw.text(
-            (btn_cx - (int(12 * self.scale) if is_clicked else 0), btn_cy),
+            (btn_cx - (int(14 * self.scale) if is_clicked else 0), btn_cy),
             btn_text,
             font=self.font_btn,
             fill=txt_color,

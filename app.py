@@ -20,6 +20,7 @@ from core.downloader import (
 from core.facecam_detector import compute_smart_crop, detect_facecam
 from core.processor import ProcessConfig, process_video, strip_video_metadata
 from core.subscribe_overlay import SubscribeOverlayRenderer
+from core.voice_processor import VOICE_PRESETS
 
 BASE_DIR = Path(__file__).resolve().parent
 DOWNLOADS_DIR = BASE_DIR / "downloads"
@@ -36,6 +37,8 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # In-memory registries for active session
 JOBS: Dict[str, dict] = {}
 VIDEOS: Dict[str, dict] = {}
+FACES: Dict[str, Path] = {}
+VOICES: Dict[str, Path] = {}
 
 
 class YouTubeFetchRequest(BaseModel):
@@ -65,6 +68,13 @@ class ProcessRequest(BaseModel):
     end_sec: Optional[float] = None
     strip_metadata: bool = True
     content_id_mode: str = "subtle"
+    face_id: Optional[str] = None
+    swap_hair: bool = False
+    swap_method: str = "ai_blend"
+    voice_mode: str = "original"
+    voice_name: str = "en-IN-PrabhatNeural"
+    voice_script: Optional[str] = None
+    voice_id: Optional[str] = None
 
 
 def _update_job(job_id: str, **kwargs):
@@ -133,6 +143,55 @@ def youtube_fetch(req: YouTubeFetchRequest):
     return {"job_id": job_id}
 
 
+@app.post("/api/upload-voice")
+async def upload_voice(file: UploadFile = File(...)):
+    """Upload and normalize a target voice sample (audio or video) for zero-shot Voice Cloning."""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No audio file uploaded.")
+    voice_id = uuid.uuid4().hex[:10]
+    ext = Path(file.filename).suffix or ".wav"
+    raw_dest = DOWNLOADS_DIR / f"voice_raw_{voice_id}{ext}"
+    wav_dest = DOWNLOADS_DIR / f"voice_{voice_id}.wav"
+    with raw_dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    try:
+        from core.voice_processor import prepare_voice_sample
+
+        prepare_voice_sample(raw_dest, wav_dest)
+    except Exception as exc:
+        wav_dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        raw_dest.unlink(missing_ok=True)
+
+    VOICES[voice_id] = wav_dest
+    return {"voice_id": voice_id, "filename": file.filename}
+
+
+@app.post("/api/upload-face")
+async def upload_face(file: UploadFile = File(...)):
+    """Upload and validate a target face photo for AI Face Swap."""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No face image uploaded.")
+    face_id = uuid.uuid4().hex[:10]
+    ext = Path(file.filename).suffix or ".jpg"
+    dest = DOWNLOADS_DIR / f"face_{face_id}{ext}"
+    with dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    try:
+        from core.face_swapper import extract_source_face
+
+        extract_source_face(dest)
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    FACES[face_id] = dest
+    return {"face_id": face_id, "filename": file.filename}
+
+
 @app.post("/api/upload")
 async def upload_video(file: UploadFile = File(...)):
     if not file.filename:
@@ -156,11 +215,17 @@ async def upload_video(file: UploadFile = File(...)):
     return VIDEOS[vid_id] | {"path": str(dest)}
 
 
+@app.get("/api/voices")
+def list_voices():
+    return VOICE_PRESETS
+
+
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str):
     if job_id not in JOBS:
         raise HTTPException(status_code=404, detail="Job not found.")
-    job = dict(JOBS[job_id])
+    job = {k: v for k, v in JOBS[job_id].items() if k != "preview_jpg"}
+    job["has_preview"] = bool(JOBS[job_id].get("preview_jpg"))
     vid_id = job.get("video_id")
     if vid_id and vid_id in VIDEOS:
         v = VIDEOS[vid_id]
@@ -171,6 +236,13 @@ def get_job(job_id: str):
             "facecam": v["facecam"],
         }
     return job
+
+
+@app.get("/api/jobs/{job_id}/preview.jpg")
+def get_job_preview(job_id: str):
+    if job_id not in JOBS or not JOBS[job_id].get("preview_jpg"):
+        raise HTTPException(status_code=404, detail="Preview not ready.")
+    return Response(content=JOBS[job_id]["preview_jpg"], media_type="image/jpeg")
 
 
 @app.get("/api/videos/{video_id}/frame")
@@ -267,7 +339,27 @@ def start_process(video_id: str, req: ProcessRequest):
         end_sec=req.end_sec,
         strip_metadata=req.strip_metadata,
         content_id_mode=req.content_id_mode,
+        swap_face_path=FACES.get(req.face_id) if req.face_id else None,
+        swap_hair=req.swap_hair,
+        swap_method=req.swap_method,
+        voice_mode=req.voice_mode,
+        voice_name=req.voice_name,
+        voice_script=req.voice_script,
+        voice_sample_path=VOICES.get(req.voice_id) if req.voice_id else None,
     )
+
+    def _on_frame(frame):
+        import cv2
+
+        h, w = frame.shape[:2]
+        if w > 540:
+            scale = 540.0 / w
+            small = cv2.resize(frame, (540, int(h * scale)))
+        else:
+            small = frame
+        ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        if ok:
+            _update_job(job_id, preview_jpg=buf.tobytes())
 
     def _worker():
         try:
@@ -276,6 +368,7 @@ def start_process(video_id: str, req: ProcessRequest):
                 progress_callback=lambda pct, msg: _update_job(
                     job_id, progress=round(pct, 1), message=msg
                 ),
+                frame_callback=_on_frame,
             )
             _update_job(
                 job_id,
@@ -305,9 +398,9 @@ def subscribe_preview(handle: str = "@TechwithToshit"):
     renderer = SubscribeOverlayRenderer(
         handle=handle or "@TechwithToshit",
         subtitle="Subscribe for Gameplay",
-        scale=0.72,
+        scale=0.68,
         fps=15.0,
-        cycle_duration=4.2,
+        cycle_duration=5.0,
     )
     frames = []
     for idx in range(0, len(renderer._cycle_frames)):

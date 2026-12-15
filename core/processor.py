@@ -1,4 +1,5 @@
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Optional
@@ -25,6 +26,13 @@ class ProcessConfig:
     end_sec: Optional[float] = None
     strip_metadata: bool = True
     content_id_mode: str = "subtle"  # off | subtle | medium
+    swap_face_path: Optional[Path] = None
+    swap_hair: bool = False
+    swap_method: str = "ai_blend"  # ai_blend | exact
+    voice_mode: str = "original"  # original | deep_male | high_female | gamer_crisp | robotic | ai_dub | clone_vc | clone_tts
+    voice_name: str = "en-IN-PrabhatNeural"
+    voice_script: Optional[str] = None
+    voice_sample_path: Optional[Path] = None
 
 
 def strip_video_metadata(input_path: Path, output_path: Path) -> Path:
@@ -99,6 +107,7 @@ def _apply_content_id_transform(frame: np.ndarray, mode: str) -> np.ndarray:
 def process_video(
     config: ProcessConfig,
     progress_callback: Optional[Callable[[float, str], None]] = None,
+    frame_callback: Optional[Callable[[np.ndarray], None]] = None,
 ) -> Path:
     """
     Remove facecam, add animated @TechwithToshit subscribe overlay,
@@ -136,6 +145,18 @@ def process_video(
             crop_rect = compute_smart_crop(src_w, src_h, config.facecam_box, "auto")
             out_w = crop_rect["w"] - (crop_rect["w"] % 2)
             out_h = crop_rect["h"] - (crop_rect["h"] % 2)
+        elif config.removal_mode == "face_swap":
+            # Cap 4K/8K footage to Full HD (max 1920px) for fast, crisp Face Swap rendering
+            max_dim = max(src_w, src_h)
+            if max_dim > 1920:
+                s = 1920.0 / max_dim
+                out_w = int(src_w * s)
+                out_h = int(src_h * s)
+            else:
+                out_w = src_w
+                out_h = src_h
+            out_w = max(2, out_w - (out_w % 2))
+            out_h = max(2, out_h - (out_h % 2))
         else:
             out_w = src_w - (src_w % 2)
             out_h = src_h - (src_h % 2)
@@ -149,6 +170,17 @@ def process_video(
             fw = max(1, min(src_w - fx, config.facecam_box["w"]))
             fh = max(1, min(src_h - fy, config.facecam_box["h"]))
             inpaint_mask[fy : fy + fh, fx : fx + fw] = 255
+
+        # Prepare AI Face Swap if selected
+        source_face = None
+        if config.removal_mode == "face_swap":
+            if not config.swap_face_path or not config.swap_face_path.exists():
+                raise ValueError("Please upload a replacement face photo for AI Face Swap mode.")
+            from core.face_swapper import extract_source_face, swap_faces_in_frame
+
+            if progress_callback:
+                progress_callback(1.0, "Loading AI Face Swap models...")
+            source_face = extract_source_face(config.swap_face_path)
 
         # Prepare animated Subscribe overlay scaled proportionally to output width
         overlay = None
@@ -184,12 +216,53 @@ def process_video(
             "-",
         ]
 
-        # Add original audio stream (trimmed if start_sec/end_sec set)
-        if start_sec > 0:
-            cmd.extend(["-ss", f"{start_sec:.3f}"])
-        if end_sec is not None:
-            cmd.extend(["-t", f"{(end_sec - start_sec):.3f}"])
-        cmd.extend(["-i", str(config.input_path)])
+        # Audio input: Zero-Shot Voice Clone (VC/TTS), AI neural voiceover, or original video audio
+        ai_audio_path = None
+        if config.voice_mode == "clone_vc":
+            if not config.voice_sample_path or not config.voice_sample_path.exists():
+                raise ValueError("Please upload a voice sample audio file for Voice Cloning.")
+            from core.voice_processor import clone_voice_vc
+
+            if progress_callback:
+                progress_callback(2.0, "Cloning voice onto video speech (ChatterboxVC)...")
+            ai_audio_path = clone_voice_vc(
+                config.input_path,
+                config.voice_sample_path,
+                config.output_path.with_suffix(".cloned.wav"),
+                start_sec=start_sec,
+                end_sec=end_sec,
+            )
+            cmd.extend(["-i", str(ai_audio_path)])
+        elif config.voice_mode == "clone_tts":
+            if not config.voice_sample_path or not config.voice_sample_path.exists():
+                raise ValueError("Please upload a voice sample audio file for Voice Cloning.")
+            if not config.voice_script or not config.voice_script.strip():
+                raise ValueError("Please enter a script for Voice Clone TTS.")
+            from core.voice_processor import clone_voice_tts
+
+            if progress_callback:
+                progress_callback(2.0, "Generating cloned voiceover (ChatterboxTTS)...")
+            ai_audio_path = clone_voice_tts(
+                config.voice_script,
+                config.voice_sample_path,
+                config.output_path.with_suffix(".cloned.wav"),
+            )
+            cmd.extend(["-i", str(ai_audio_path)])
+        elif config.voice_mode == "ai_dub" and config.voice_script and config.voice_script.strip():
+            from core.voice_processor import generate_ai_voiceover
+
+            if progress_callback:
+                progress_callback(2.0, "Generating AI neural voiceover...")
+            ai_audio_path = generate_ai_voiceover(
+                config.voice_script, config.voice_name, config.output_path.with_suffix(".voice.mp3")
+            )
+            cmd.extend(["-i", str(ai_audio_path)])
+        else:
+            if start_sec > 0:
+                cmd.extend(["-ss", f"{start_sec:.3f}"])
+            if end_sec is not None:
+                cmd.extend(["-t", f"{(end_sec - start_sec):.3f}"])
+            cmd.extend(["-i", str(config.input_path)])
 
         cmd.extend(
             [
@@ -211,10 +284,21 @@ def process_video(
                 "192k",
             ]
         )
+
+        # Build combined audio filter chain (Voice Changer + Content ID shift)
+        af_parts = []
+        if config.voice_mode not in ("original", "ai_dub", "clone_vc", "clone_tts"):
+            from core.voice_processor import get_voice_filter
+
+            vf = get_voice_filter(config.voice_mode)
+            if vf:
+                af_parts.append(vf)
         if config.content_id_mode == "subtle":
-            cmd.extend(["-af", "atempo=1.02,highpass=f=35"])
+            af_parts.append("atempo=1.02,highpass=f=35")
         elif config.content_id_mode == "medium":
-            cmd.extend(["-af", "atempo=1.035,highpass=f=45,equalizer=f=1000:t=q:w=1:g=1.5"])
+            af_parts.append("atempo=1.035,highpass=f=45,equalizer=f=1000:t=q:w=1:g=1.5")
+        if af_parts:
+            cmd.extend(["-af", ",".join(af_parts)])
 
         if config.strip_metadata:
             cmd.extend(
@@ -236,16 +320,16 @@ def process_video(
             [
                 "-movflags",
                 "+faststart",
-                "-shortest",
                 str(config.output_path),
             ]
         )
 
+        stderr_tmp = tempfile.TemporaryFile()
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=stderr_tmp,
         )
 
         if start_frame > 0:
@@ -276,6 +360,15 @@ def process_video(
                     frame = _apply_inpaint(frame, inpaint_mask)
                     if frame.shape[1] != out_w or frame.shape[0] != out_h:
                         frame = frame[:out_h, :out_w]
+                elif config.removal_mode == "face_swap" and source_face is not None:
+                    if frame.shape[1] != out_w or frame.shape[0] != out_h:
+                        frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+                    frame = swap_faces_in_frame(
+                        frame,
+                        source_face,
+                        swap_hair=config.swap_hair,
+                        swap_method=config.swap_method,
+                    )
 
                 if config.content_id_mode != "off":
                     frame = _apply_content_id_transform(frame, config.content_id_mode)
@@ -283,17 +376,33 @@ def process_video(
                 if overlay is not None:
                     frame = overlay.composite_onto(frame, processed / fps)
 
-                proc.stdin.write(frame.tobytes())
+                try:
+                    proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+                except (BrokenPipeError, OSError):
+                    break
                 processed += 1
 
-                if progress_callback and (processed % 15 == 0 or processed == process_count):
+                if frame_callback and (
+                    config.removal_mode == "face_swap" or processed % 5 == 0 or processed == 1
+                ):
+                    frame_callback(frame)
+
+                if progress_callback and (
+                    config.removal_mode == "face_swap"
+                    or processed % 15 == 0
+                    or processed == process_count
+                ):
                     pct = min(98.0, (processed / process_count) * 98.0)
                     progress_callback(pct, f"Rendering gameplay... {processed}/{process_count} frames")
         finally:
             if proc.stdin:
                 proc.stdin.close()
-            stderr_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
             ret = proc.wait()
+            stderr_tmp.seek(0)
+            stderr_out = stderr_tmp.read().decode("utf-8", errors="ignore")
+            stderr_tmp.close()
+            if ai_audio_path and ai_audio_path.exists():
+                ai_audio_path.unlink(missing_ok=True)
             if ret != 0:
                 raise RuntimeError(f"FFmpeg failed (code {ret}): {stderr_out[-500:]}")
 
