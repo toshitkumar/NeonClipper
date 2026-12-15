@@ -424,6 +424,9 @@ def subscribe_preview(handle: str = "@TechwithToshit"):
 
 
 if __name__ == "__main__":
+    import os
     import uvicorn
 
-    uvicorn.run("app:app", host="127.0.0.1", port=8765, reload=False)
+    port = int(os.environ.get("PORT", 8765))
+    host = os.environ.get("HOST", "0.0.0.0" if "PORT" in os.environ else "127.0.0.1")
+    uvicorn.run("app:app", host=host, port=port, reload=False)

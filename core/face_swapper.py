@@ -39,9 +39,11 @@ def _ensure_models():
 
     if _SWAPPER is None:
         if not INSWAPPER_PATH.exists():
-            raise FileNotFoundError(
-                f"Face swap model not found at {INSWAPPER_PATH}. Please download inswapper_128.onnx."
-            )
+            import urllib.request
+
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
+            url = "https://huggingface.co/ezioruan/inswapper_128.onnx/resolve/main/inswapper_128.onnx"
+            urllib.request.urlretrieve(url, str(INSWAPPER_PATH))
         providers = _get_providers()
         _SWAPPER = get_model(str(INSWAPPER_PATH), providers=providers)
 
