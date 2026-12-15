@@ -1,0 +1,336 @@
+import io
+import shutil
+import threading
+import uuid
+from pathlib import Path
+from typing import Dict, Optional
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from pydantic import BaseModel
+
+from core.downloader import (
+    download_youtube_video,
+    extract_preview_frame,
+    get_video_metadata,
+    get_youtube_info,
+)
+from core.facecam_detector import compute_smart_crop, detect_facecam
+from core.processor import ProcessConfig, process_video, strip_video_metadata
+from core.subscribe_overlay import SubscribeOverlayRenderer
+
+BASE_DIR = Path(__file__).resolve().parent
+DOWNLOADS_DIR = BASE_DIR / "downloads"
+OUTPUTS_DIR = BASE_DIR / "outputs"
+STATIC_DIR = BASE_DIR / "static"
+
+DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="NeonClipper — Gameplay & Facecam Remover")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# In-memory registries for active session
+JOBS: Dict[str, dict] = {}
+VIDEOS: Dict[str, dict] = {}
+
+
+class YouTubeFetchRequest(BaseModel):
+    url: str
+
+
+class CropPreviewRequest(BaseModel):
+    x: int
+    y: int
+    w: int
+    h: int
+    removal_mode: str = "crop_16_9"
+
+
+class ProcessRequest(BaseModel):
+    facecam_x: int
+    facecam_y: int
+    facecam_w: int
+    facecam_h: int
+    removal_mode: str = "crop_16_9"
+    handle: str = "@TechwithToshit"
+    subscribe_enabled: bool = True
+    subscribe_position: str = "bottom-center"
+    subscribe_start_sec: float = 2.0
+    subscribe_repeat_sec: float = 25.0
+    start_sec: Optional[float] = None
+    end_sec: Optional[float] = None
+    strip_metadata: bool = True
+    content_id_mode: str = "subtle"
+
+
+def _update_job(job_id: str, **kwargs):
+    if job_id in JOBS:
+        JOBS[job_id].update(kwargs)
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    html_path = STATIC_DIR / "index.html"
+    if not html_path.exists():
+        return HTMLResponse("<h1>NeonClipper UI missing</h1>", status_code=500)
+    return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+
+@app.post("/api/youtube/fetch")
+def youtube_fetch(req: YouTubeFetchRequest):
+    url = req.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="YouTube URL is required.")
+
+    job_id = uuid.uuid4().hex[:10]
+    JOBS[job_id] = {
+        "job_id": job_id,
+        "status": "running",
+        "progress": 2.0,
+        "message": "Fetching YouTube metadata...",
+        "video_id": None,
+        "output_url": None,
+        "error": None,
+    }
+
+    def _worker():
+        try:
+            info = get_youtube_info(url)
+            _update_job(job_id, progress=8.0, message=f"Downloading: {info['title'][:45]}...")
+            video_path = download_youtube_video(
+                url,
+                DOWNLOADS_DIR,
+                progress_callback=lambda pct, msg: _update_job(
+                    job_id, progress=round(8.0 + pct * 0.85, 1), message=msg
+                ),
+            )
+            meta = get_video_metadata(video_path)
+            _update_job(job_id, progress=96.0, message="Auto-detecting facecam...")
+            facecam = detect_facecam(video_path)
+            vid_id = uuid.uuid4().hex[:10]
+            VIDEOS[vid_id] = {
+                "video_id": vid_id,
+                "path": video_path,
+                "title": info.get("title", video_path.stem),
+                "meta": meta,
+                "facecam": facecam,
+            }
+            _update_job(
+                job_id,
+                status="done",
+                progress=100.0,
+                message="Video ready!",
+                video_id=vid_id,
+            )
+        except Exception as exc:
+            _update_job(job_id, status="error", error=str(exc), message=f"Error: {exc}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"job_id": job_id}
+
+
+@app.post("/api/upload")
+async def upload_video(file: UploadFile = File(...)):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No file uploaded.")
+
+    vid_id = uuid.uuid4().hex[:10]
+    ext = Path(file.filename).suffix or ".mp4"
+    dest = DOWNLOADS_DIR / f"upload_{vid_id}{ext}"
+    with dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    meta = get_video_metadata(dest)
+    facecam = detect_facecam(dest)
+    VIDEOS[vid_id] = {
+        "video_id": vid_id,
+        "path": dest,
+        "title": Path(file.filename).stem,
+        "meta": meta,
+        "facecam": facecam,
+    }
+    return VIDEOS[vid_id] | {"path": str(dest)}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    if job_id not in JOBS:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job = dict(JOBS[job_id])
+    vid_id = job.get("video_id")
+    if vid_id and vid_id in VIDEOS:
+        v = VIDEOS[vid_id]
+        job["video"] = {
+            "video_id": vid_id,
+            "title": v["title"],
+            "meta": v["meta"],
+            "facecam": v["facecam"],
+        }
+    return job
+
+
+@app.get("/api/videos/{video_id}/frame")
+def get_frame(video_id: str, t: float = 2.0):
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    jpg = extract_preview_frame(VIDEOS[video_id]["path"], t)
+    if not jpg:
+        raise HTTPException(status_code=500, detail="Could not extract frame.")
+    return Response(content=jpg, media_type="image/jpeg")
+
+
+@app.post("/api/videos/{video_id}/detect-facecam")
+def redetect_facecam(video_id: str):
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    facecam = detect_facecam(VIDEOS[video_id]["path"])
+    VIDEOS[video_id]["facecam"] = facecam
+    return facecam
+
+
+@app.post("/api/videos/{video_id}/preview-crop")
+def preview_crop(video_id: str, req: CropPreviewRequest):
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    meta = VIDEOS[video_id]["meta"]
+    aspect = (
+        "16:9"
+        if req.removal_mode == "crop_16_9"
+        else ("9:16" if req.removal_mode == "crop_9_16" else "auto")
+    )
+    crop = compute_smart_crop(
+        meta["width"],
+        meta["height"],
+        {"x": req.x, "y": req.y, "w": req.w, "h": req.h},
+        aspect,
+    )
+    return crop
+
+
+@app.post("/api/videos/{video_id}/strip-metadata")
+def strip_metadata_only(video_id: str):
+    """Instantly strip all metadata from the video without re-encoding."""
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    v = VIDEOS[video_id]
+    out_name = f"clean_nometa_{video_id}_{uuid.uuid4().hex[:6]}.mp4"
+    out_path = OUTPUTS_DIR / out_name
+    strip_video_metadata(v["path"], out_path)
+    return {
+        "status": "done",
+        "output_url": f"/api/outputs/{out_name}",
+        "output_name": out_name,
+    }
+
+
+@app.post("/api/videos/{video_id}/process")
+def start_process(video_id: str, req: ProcessRequest):
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+
+    v = VIDEOS[video_id]
+    job_id = uuid.uuid4().hex[:10]
+    out_name = f"gameplay_{video_id}_{job_id}.mp4"
+    out_path = OUTPUTS_DIR / out_name
+
+    JOBS[job_id] = {
+        "job_id": job_id,
+        "status": "running",
+        "progress": 1.0,
+        "message": "Starting video pipeline...",
+        "video_id": video_id,
+        "output_url": None,
+        "output_name": out_name,
+        "error": None,
+    }
+
+    cfg = ProcessConfig(
+        input_path=v["path"],
+        output_path=out_path,
+        facecam_box={
+            "x": req.facecam_x,
+            "y": req.facecam_y,
+            "w": req.facecam_w,
+            "h": req.facecam_h,
+        },
+        removal_mode=req.removal_mode,
+        handle=req.handle or "@TechwithToshit",
+        subscribe_enabled=req.subscribe_enabled,
+        subscribe_position=req.subscribe_position,
+        subscribe_start_sec=req.subscribe_start_sec,
+        subscribe_repeat_sec=req.subscribe_repeat_sec,
+        start_sec=req.start_sec,
+        end_sec=req.end_sec,
+        strip_metadata=req.strip_metadata,
+        content_id_mode=req.content_id_mode,
+    )
+
+    def _worker():
+        try:
+            process_video(
+                cfg,
+                progress_callback=lambda pct, msg: _update_job(
+                    job_id, progress=round(pct, 1), message=msg
+                ),
+            )
+            _update_job(
+                job_id,
+                status="done",
+                progress=100.0,
+                message="Gameplay video rendered!",
+                output_url=f"/api/outputs/{out_name}",
+            )
+        except Exception as exc:
+            _update_job(job_id, status="error", error=str(exc), message=f"Error: {exc}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"job_id": job_id}
+
+
+@app.get("/api/outputs/{filename}")
+def serve_output(filename: str):
+    path = OUTPUTS_DIR / filename
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Output file not found.")
+    return FileResponse(str(path), media_type="video/mp4", filename=filename)
+
+
+@app.get("/api/subscribe-preview.gif")
+def subscribe_preview(handle: str = "@TechwithToshit"):
+    """Generate an animated GIF preview of the Subscribe widget."""
+    renderer = SubscribeOverlayRenderer(
+        handle=handle or "@TechwithToshit",
+        subtitle="Subscribe for Gameplay",
+        scale=0.72,
+        fps=15.0,
+        cycle_duration=4.2,
+    )
+    frames = []
+    for idx in range(0, len(renderer._cycle_frames)):
+        t = idx / 15.0
+        pil_img = renderer._render_frame_at(t)
+        # Composite onto dark studio background for clean GIF preview
+        bg = Image.new("RGBA", pil_img.size, (14, 17, 26, 255))
+        bg.alpha_composite(pil_img)
+        frames.append(bg.convert("RGB"))
+
+    buf = io.BytesIO()
+    frames[0].save(
+        buf,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=int(1000 / 15),
+        loop=0,
+    )
+    return Response(content=buf.getvalue(), media_type="image/gif")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app:app", host="127.0.0.1", port=8765, reload=False)
