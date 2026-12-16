@@ -29,6 +29,10 @@ class ProcessConfig:
     swap_face_path: Optional[Path] = None
     swap_hair: bool = False
     swap_method: str = "ai_blend"  # ai_blend | exact
+    fast_face_swap: bool = True
+    subscribe_style: str = "neon_pill"  # neon_pill | youtube_red | minimal_bell
+    subscribe_subtitle: str = "Subscribe for Gameplay"
+    subscribe_times: Optional[str] = None  # comma-separated seconds e.g. "2,15,30"
     voice_mode: str = "original"  # original | deep_male | high_female | gamer_crisp | robotic | ai_dub | clone_vc | clone_tts
     voice_name: str = "en-IN-PrabhatNeural"
     voice_script: Optional[str] = None
@@ -182,20 +186,35 @@ def process_video(
                 progress_callback(1.0, "Loading AI Face Swap models...")
             source_face = extract_source_face(config.swap_face_path)
 
+        # Speed optimization: cap 60fps to 30fps during CPU Face Swap (2x faster, audio stays synced)
+        frame_step = 1
+        out_fps = fps
+        if config.removal_mode == "face_swap" and config.fast_face_swap and fps > 32.0:
+            frame_step = max(2, int(round(fps / 30.0)))
+            out_fps = fps / frame_step
+
         # Prepare animated Subscribe overlay scaled proportionally to output width
         overlay = None
         if config.subscribe_enabled:
             scale = max(0.55, min(1.5, out_w / 1400.0))
-            if config.removal_mode == "crop_9_16":
-                scale = max(0.65, min(1.3, out_w / 720.0))
+            if config.removal_mode == "crop_9_16" or out_h > out_w:
+                scale = max(0.60, min(1.25, out_w / 720.0))
+            custom_times = None
+            if config.subscribe_times:
+                try:
+                    custom_times = [float(x.strip()) for x in config.subscribe_times.split(",") if x.strip()]
+                except ValueError:
+                    custom_times = None
             overlay = SubscribeOverlayRenderer(
                 handle=config.handle,
-                subtitle="Subscribe for Gameplay",
+                subtitle=config.subscribe_subtitle or "Subscribe for Gameplay",
                 scale=scale,
-                fps=fps,
+                fps=out_fps,
                 start_sec=config.subscribe_start_sec,
                 repeat_interval_sec=config.subscribe_repeat_sec,
                 position=config.subscribe_position,
+                style=config.subscribe_style,
+                custom_times=custom_times,
             )
 
         ffmpeg_exe = get_ffmpeg_exe()
@@ -211,7 +230,7 @@ def process_video(
             "-s",
             f"{out_w}x{out_h}",
             "-r",
-            f"{fps:.3f}",
+            f"{out_fps:.3f}",
             "-i",
             "-",
         ]
@@ -336,11 +355,17 @@ def process_video(
             cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
 
         processed = 0
+        read_idx = 0
+        expected_out = max(1, (process_count + frame_step - 1) // frame_step)
         try:
-            while processed < process_count:
+            while read_idx < process_count:
                 ok, frame = cap.read()
                 if not ok:
                     break
+                if read_idx % frame_step != 0:
+                    read_idx += 1
+                    continue
+                read_idx += 1
 
                 if crop_rect is not None:
                     cx, cy, cw, ch = (
@@ -374,7 +399,7 @@ def process_video(
                     frame = _apply_content_id_transform(frame, config.content_id_mode)
 
                 if overlay is not None:
-                    frame = overlay.composite_onto(frame, processed / fps)
+                    frame = overlay.composite_onto(frame, processed / out_fps)
 
                 try:
                     proc.stdin.write(np.ascontiguousarray(frame).tobytes())
@@ -390,10 +415,10 @@ def process_video(
                 if progress_callback and (
                     config.removal_mode == "face_swap"
                     or processed % 15 == 0
-                    or processed == process_count
+                    or processed == expected_out
                 ):
-                    pct = min(98.0, (processed / process_count) * 98.0)
-                    progress_callback(pct, f"Rendering gameplay... {processed}/{process_count} frames")
+                    pct = min(98.0, (processed / expected_out) * 98.0)
+                    progress_callback(pct, f"Rendering gameplay... {processed}/{expected_out} frames")
         finally:
             if proc.stdin:
                 proc.stdin.close()

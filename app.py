@@ -71,6 +71,10 @@ class ProcessRequest(BaseModel):
     face_id: Optional[str] = None
     swap_hair: bool = False
     swap_method: str = "ai_blend"
+    fast_face_swap: bool = True
+    subscribe_style: str = "neon_pill"
+    subscribe_subtitle: str = "Subscribe for Gameplay"
+    subscribe_times: Optional[str] = None
     voice_mode: str = "original"
     voice_name: str = "en-IN-PrabhatNeural"
     voice_script: Optional[str] = None
@@ -342,6 +346,10 @@ def start_process(video_id: str, req: ProcessRequest):
         swap_face_path=FACES.get(req.face_id) if req.face_id else None,
         swap_hair=req.swap_hair,
         swap_method=req.swap_method,
+        fast_face_swap=req.fast_face_swap,
+        subscribe_style=req.subscribe_style,
+        subscribe_subtitle=req.subscribe_subtitle,
+        subscribe_times=req.subscribe_times,
         voice_mode=req.voice_mode,
         voice_name=req.voice_name,
         voice_script=req.voice_script,
@@ -393,14 +401,19 @@ def serve_output(filename: str):
 
 
 @app.get("/api/subscribe-preview.gif")
-def subscribe_preview(handle: str = "@TechwithToshit"):
+def subscribe_preview(
+    handle: str = "@TechwithToshit",
+    style: str = "neon_pill",
+    subtitle: str = "Subscribe for Gameplay",
+):
     """Generate an animated GIF preview of the Subscribe widget."""
     renderer = SubscribeOverlayRenderer(
         handle=handle or "@TechwithToshit",
-        subtitle="Subscribe for Gameplay",
+        subtitle=subtitle or "Subscribe for Gameplay",
         scale=0.68,
         fps=15.0,
         cycle_duration=5.0,
+        style=style or "neon_pill",
     )
     frames = []
     for idx in range(0, len(renderer._cycle_frames)):

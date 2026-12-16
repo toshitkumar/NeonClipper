@@ -396,6 +396,11 @@
                 <option value="exact">100% Exact Static Photo Face + Hair (Tracked)</option>
               </select>
             </div>
+            <div style="margin-top:8px;">
+              <label style="margin:0; font-size:12.5px; color:var(--neon);">
+                <input type="checkbox" id="fastFaceSwap" checked /> Fast Mode (30fps + Fast Detect — ~3x Faster)
+              </label>
+            </div>
             <div class="status-text" id="faceUploadStatus">Upload a clear front-facing photo (auto-selects AI Face Swap).</div>
           </div>
 
@@ -478,9 +483,23 @@
           <label style="margin:0; font-size:13px; color:var(--text);">
             <input type="checkbox" id="subEnabled" checked /> Enable Animated Subscribe Overlay
           </label>
+          <div class="grid-2">
+            <div>
+              <label>Channel Handle</label>
+              <input type="text" id="subHandle" value="@TechwithToshit" onchange="refreshSubPreview()" />
+            </div>
+            <div>
+              <label>Subscribe Icon Style</label>
+              <select id="subStyle" onchange="refreshSubPreview()">
+                <option value="neon_pill" selected>Neon Glass Pill</option>
+                <option value="youtube_red">YouTube Classic Red</option>
+                <option value="minimal_bell">Minimal Floating Bell</option>
+              </select>
+            </div>
+          </div>
           <div>
-            <label>Channel Handle</label>
-            <input type="text" id="subHandle" value="@TechwithToshit" onchange="refreshSubPreview()" />
+            <label>Subtitle Text</label>
+            <input type="text" id="subSubtitle" value="Subscribe for Gameplay" onchange="refreshSubPreview()" />
           </div>
           <div class="grid-2">
             <div>
@@ -497,13 +516,23 @@
               <input type="number" id="subStart" value="2" min="0" step="0.5" />
             </div>
           </div>
-          <div>
-            <label>Repeat Every (sec, 0 = once)</label>
-            <input type="number" id="subRepeat" value="25" min="0" step="1" />
+          <div class="grid-2">
+            <div>
+              <label>Repeat Every (sec, 0 = once)</label>
+              <input type="number" id="subRepeat" value="25" min="0" step="1" />
+            </div>
+            <div>
+              <label>Custom Timestamps (sec, comma)</label>
+              <input type="text" id="subTimes" placeholder="e.g. 2, 12, 25" />
+            </div>
           </div>
+          <div class="row">
+            <button class="secondary" style="width:100%;" onclick="addSubscribeCue()">+ Add Subscribe Icon</button>
+          </div>
+          <div class="status-text" id="subAddedStatus"></div>
           <div>
             <label>Live Subscribe Animation Preview</label>
-            <img id="subPreviewImg" class="sub-preview" src="/api/subscribe-preview.gif?handle=%40TechwithToshit" alt="Subscribe Preview" />
+            <img id="subPreviewImg" class="sub-preview" src="/api/subscribe-preview.gif?handle=%40TechwithToshit&style=neon_pill" alt="Subscribe Preview" />
           </div>
         </div>
       </div>
@@ -571,8 +600,27 @@
 
     function refreshSubPreview() {
       const h = document.getElementById("subHandle").value.trim() || "@TechwithToshit";
+      const st = document.getElementById("subStyle").value;
+      const sub = document.getElementById("subSubtitle").value.trim() || "Subscribe for Gameplay";
       document.getElementById("headerHandle").textContent = h.startsWith("@") ? h : "@" + h;
-      document.getElementById("subPreviewImg").src = "/api/subscribe-preview.gif?handle=" + encodeURIComponent(h) + "&t=" + Date.now();
+      document.getElementById("subPreviewImg").src =
+        `/api/subscribe-preview.gif?handle=${encodeURIComponent(h)}&style=${encodeURIComponent(st)}&subtitle=${encodeURIComponent(sub)}&t=${Date.now()}`;
+    }
+
+    function addSubscribeCue() {
+      document.getElementById("subEnabled").checked = true;
+      const tInput = document.getElementById("subTimes");
+      const firstSec = parseFloat(document.getElementById("subStart").value || "2");
+      const existing = tInput.value.split(",").map(s => s.trim()).filter(Boolean);
+      if (!existing.length) {
+        tInput.value = String(firstSec);
+      } else {
+        const last = parseFloat(existing[existing.length - 1]) || 0;
+        existing.push(String(last + 10));
+        tInput.value = existing.join(", ");
+      }
+      refreshSubPreview();
+      document.getElementById("subAddedStatus").textContent = "Subscribe Icon added at: " + tInput.value + "s";
     }
 
     async function fetchYouTube() {
@@ -817,6 +865,7 @@
       }
 
       document.getElementById("renderBtn").disabled = true;
+      document.getElementById("outputCard").style.display = "none";
       document.getElementById("renderProgressWrap").style.display = "block";
       document.getElementById("renderProgress").style.width = "2%";
       document.getElementById("renderStatus").textContent = "Starting render...";
@@ -843,6 +892,10 @@
         face_id: currentFaceId,
         swap_hair: document.getElementById("swapHair").checked,
         swap_method: document.getElementById("swapMethod").value,
+        fast_face_swap: document.getElementById("fastFaceSwap").checked,
+        subscribe_style: document.getElementById("subStyle").value,
+        subscribe_subtitle: document.getElementById("subSubtitle").value.trim() || "Subscribe for Gameplay",
+        subscribe_times: document.getElementById("subTimes").value.trim() || null,
         voice_mode: document.getElementById("voiceMode").value,
         voice_name: document.getElementById("voiceName").value,
         voice_script: document.getElementById("voiceScript").value,

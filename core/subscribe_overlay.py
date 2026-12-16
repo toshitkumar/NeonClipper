@@ -95,6 +95,8 @@ class SubscribeOverlayRenderer:
         start_sec: float = 2.0,
         repeat_interval_sec: float = 25.0,
         position: str = "bottom-center",
+        style: str = "neon_pill",
+        custom_times: Optional[List[float]] = None,
     ):
         self.handle = handle if handle.startswith("@") else f"@{handle}"
         self.subtitle = subtitle
@@ -104,6 +106,8 @@ class SubscribeOverlayRenderer:
         self.start_sec = max(0.0, start_sec)
         self.repeat_interval_sec = repeat_interval_sec
         self.position = position
+        self.style = style
+        self.custom_times = sorted(set(t for t in custom_times if t >= 0)) if custom_times else None
 
         # Widget dimensions (drawn at 2x or native crisp resolution)
         self.w = int(590 * self.scale)
@@ -153,14 +157,30 @@ class SubscribeOverlayRenderer:
             fill=(0, 0, 0, shadow_alpha),
         )
 
-        # Dark glassmorphic pill background + subtle neon border
-        bg_alpha = int(232 * alpha_mul)
-        border_alpha = int(180 * alpha_mul)
+        # Pill background & border based on selected style
+        bg_alpha = int(235 * alpha_mul)
+        border_alpha = int(195 * alpha_mul)
+        if self.style == "youtube_red":
+            bg_fill = (248, 250, 252, bg_alpha)
+            border_col = (255, 0, 51, border_alpha)
+            handle_col = (15, 23, 42, int(255 * alpha_mul))
+            sub_col = (100, 116, 139, int(230 * alpha_mul))
+        elif self.style == "minimal_bell":
+            bg_fill = (10, 12, 18, int(215 * alpha_mul))
+            border_col = (255, 36, 85, border_alpha)
+            handle_col = (255, 255, 255, int(255 * alpha_mul))
+            sub_col = (255, 130, 155, int(230 * alpha_mul))
+        else:  # neon_pill
+            bg_fill = (16, 18, 28, bg_alpha)
+            border_col = (0, 229, 255, border_alpha)
+            handle_col = (255, 255, 255, int(255 * alpha_mul))
+            sub_col = (165, 220, 240, int(230 * alpha_mul))
+
         draw.rounded_rectangle(
             [box_x, box_y, box_x + self.w, box_y + self.h],
             radius=radius,
-            fill=(16, 18, 28, bg_alpha),
-            outline=(0, 229, 255, border_alpha),
+            fill=bg_fill,
+            outline=border_col,
             width=max(2, int(2.5 * self.scale)),
         )
 
@@ -190,14 +210,14 @@ class SubscribeOverlayRenderer:
             (text_x, mid_y - int(14 * self.scale)),
             self.handle,
             font=self.font_handle,
-            fill=(255, 255, 255, int(255 * alpha_mul)),
+            fill=handle_col,
             anchor="lm",
         )
         draw.text(
             (text_x, mid_y + int(16 * self.scale)),
             self.subtitle,
             font=self.font_sub,
-            fill=(165, 220, 240, int(230 * alpha_mul)),
+            fill=sub_col,
             anchor="lm",
         )
 
@@ -300,17 +320,24 @@ class SubscribeOverlayRenderer:
 
     def composite_onto(self, frame_bgr: np.ndarray, time_sec: float) -> np.ndarray:
         """Overlay the animated subscribe widget onto frame_bgr if active at time_sec."""
-        if time_sec < self.start_sec:
-            return frame_bgr
-
-        elapsed = time_sec - self.start_sec
-        if self.repeat_interval_sec > self.cycle_duration:
-            local_t = elapsed % self.repeat_interval_sec
+        local_t = None
+        if self.custom_times:
+            for st in self.custom_times:
+                if st <= time_sec < st + self.cycle_duration:
+                    local_t = time_sec - st
+                    break
+            if local_t is None:
+                return frame_bgr
         else:
-            local_t = elapsed
-
-        if local_t >= self.cycle_duration:
-            return frame_bgr
+            if time_sec < self.start_sec:
+                return frame_bgr
+            elapsed = time_sec - self.start_sec
+            if self.repeat_interval_sec > self.cycle_duration:
+                local_t = elapsed % self.repeat_interval_sec
+            else:
+                local_t = elapsed
+            if local_t >= self.cycle_duration:
+                return frame_bgr
 
         idx = min(len(self._cycle_frames) - 1, max(0, int(local_t * self.fps)))
         ov_bgr, ov_alpha = self._cycle_frames[idx]

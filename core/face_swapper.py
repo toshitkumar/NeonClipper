@@ -39,7 +39,7 @@ def _ensure_models():
     if _FACE_APP is None:
         providers = _get_providers()
         app = FaceAnalysis(name="buffalo_l", root=str(MODELS_DIR), providers=providers)
-        app.prepare(ctx_id=0, det_size=(640, 640))
+        app.prepare(ctx_id=0, det_size=(320, 320))
         _FACE_APP = app
 
     if _SWAPPER is None:
