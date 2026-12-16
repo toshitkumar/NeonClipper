@@ -301,6 +301,7 @@
   <main>
     <!-- LEFT COLUMN: SOURCE, INTERACTIVE CANVAS & OUTPUT -->
     <div class="col" style="gap: 18px;">
+
       <div class="card">
         <div class="card-title"><span class="step-num">01</span> Video Source (YouTube or Local File)</div>
         <div class="row" style="margin-bottom: 10px;">
@@ -316,6 +317,7 @@
           <div class="status-text" id="sourceStatus">Waiting...</div>
         </div>
       </div>
+
 
       <div class="card">
         <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
@@ -349,17 +351,21 @@
 
       <div class="card" id="outputCard" style="display:none;">
         <div class="card-title"><span class="step-num">OUT</span> Final Gameplay Output</div>
-        <video id="outputVideo" controls></video>
-        <div class="row" style="margin-top: 12px;">
-          <a id="downloadLink" href="#" download style="text-decoration:none; width:100%;">
-            <button style="width:100%; padding:12px;">Download Final MP4</button>
-          </a>
+        <div id="singleOutputWrap">
+          <video id="outputVideo" controls></video>
+          <div class="row" style="margin-top: 12px;">
+            <a id="downloadLink" href="#" download style="text-decoration:none; width:100%;">
+              <button style="width:100%; padding:12px;">Download Final MP4</button>
+            </a>
+          </div>
         </div>
+        <div id="multiClipsWrap" style="display:none; flex-direction:column; gap:14px;"></div>
       </div>
     </div>
 
     <!-- RIGHT COLUMN: FACE SWAP, VOICE, SUBSCRIBE & LIVE RENDER -->
     <div class="col" style="gap: 18px;">
+
       <div class="card">
         <div class="card-title"><span class="step-num">03</span> Mode, AI Face Swap &amp; Metadata</div>
         <div class="col">
@@ -438,6 +444,7 @@
         </div>
       </div>
 
+
       <div class="card">
         <div class="card-title"><span class="step-num">04</span> Voice Clone, Changer &amp; AI Voiceover</div>
         <div class="col">
@@ -483,6 +490,7 @@
           </div>
         </div>
       </div>
+
 
       <div class="card">
         <div class="card-title"><span class="step-num">05</span> Animated Subscribe Icon</div>
@@ -541,6 +549,36 @@
             <label>Live Subscribe Animation Preview</label>
             <img id="subPreviewImg" class="sub-preview" src="/api/subscribe-preview.gif?handle=%40TechwithToshit&style=neon_pill" alt="Subscribe Preview" />
           </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span class="step-num">06</span> Auto-Clipper (Multiple Fast Clips)</div>
+        <div class="col">
+          <div class="grid-2">
+            <div>
+              <label>Number of Clips</label>
+              <input type="number" id="clipCount" value="3" min="1" max="20" />
+            </div>
+            <div>
+              <label>Duration Per Clip (sec)</label>
+              <input type="number" id="clipDuration" value="15" min="2" max="180" step="1" />
+            </div>
+          </div>
+          <div>
+            <label>Clip Format / Facecam Mode</label>
+            <select id="clipMode">
+              <option value="crop_9_16" selected>9:16 YouTube Shorts (Remove Facecam)</option>
+              <option value="crop_16_9">16:9 Full Gameplay (Remove Facecam)</option>
+              <option value="blur">Blur Facecam (Keep Full Frame)</option>
+            </select>
+          </div>
+          <label style="margin:0; font-size:12.5px; color:var(--neon);">
+            <input type="checkbox" id="clipFaceSwap" /> Enable Face Swap in Clips (uncheck for Ultra-Fast Clipping)
+          </label>
+          <button id="batchClipBtn" style="width:100%; padding:12px;" onclick="startBatchClip()" disabled>
+            Create Multiple Clips
+          </button>
         </div>
       </div>
 
@@ -715,6 +753,7 @@
       document.getElementById("renderBtn").disabled = false;
       document.getElementById("stripBtn").disabled = false;
       document.getElementById("analyzeCharsBtn").disabled = false;
+      document.getElementById("batchClipBtn").disabled = false;
       loadFrame();
       analyzeCharacters();
     }
@@ -995,8 +1034,87 @@
         document.getElementById("renderBtn").disabled = false;
         if (job.status === "done" && job.output_url) {
           document.getElementById("outputCard").style.display = "block";
+          document.getElementById("singleOutputWrap").style.display = "block";
+          document.getElementById("multiClipsWrap").style.display = "none";
           document.getElementById("outputVideo").src = job.output_url;
           document.getElementById("downloadLink").href = job.output_url;
+        }
+      });
+    }
+
+    async function startBatchClip() {
+      if (!currentVideoId) return;
+      const clipFaceSwap = document.getElementById("clipFaceSwap").checked;
+      const character_swaps = detectedChars
+        .filter(c => charFaceUploads[c.character_id])
+        .map(c => ({ character_id: c.character_id, face_id: charFaceUploads[c.character_id] }));
+      if (clipFaceSwap && !currentFaceId && !character_swaps.length) {
+        return alert("Please upload a replacement face photo first (or uncheck Face Swap in Clips for fast clipping).");
+      }
+
+      document.getElementById("batchClipBtn").disabled = true;
+      document.getElementById("outputCard").style.display = "none";
+      document.getElementById("renderProgressWrap").style.display = "block";
+      document.getElementById("renderProgress").style.width = "2%";
+      document.getElementById("renderStatus").textContent = "Creating multiple clips...";
+
+      const payload = {
+        facecam_x: +document.getElementById("camX").value,
+        facecam_y: +document.getElementById("camY").value,
+        facecam_w: +document.getElementById("camW").value,
+        facecam_h: +document.getElementById("camH").value,
+        removal_mode: document.getElementById("clipMode").value,
+        handle: document.getElementById("subHandle").value.trim() || "@TechwithToshit",
+        subscribe_enabled: document.getElementById("subEnabled").checked,
+        subscribe_position: document.getElementById("subPosition").value,
+        subscribe_start_sec: +document.getElementById("subStart").value,
+        subscribe_repeat_sec: +document.getElementById("subRepeat").value,
+        strip_metadata: document.getElementById("stripMeta").checked,
+        content_id_mode: document.getElementById("contentIdMode").value,
+        face_id: currentFaceId,
+        character_swaps: character_swaps.length ? character_swaps : null,
+        swap_hair: document.getElementById("swapHair").checked,
+        swap_method: document.getElementById("swapMethod").value,
+        fast_face_swap: document.getElementById("fastFaceSwap").checked,
+        subscribe_style: document.getElementById("subStyle").value,
+        subscribe_subtitle: document.getElementById("subSubtitle").value.trim() || "Subscribe for Gameplay",
+        subscribe_times: document.getElementById("subTimes").value.trim() || null,
+        voice_mode: document.getElementById("voiceMode").value,
+        voice_name: document.getElementById("voiceName").value,
+        voice_script: document.getElementById("voiceScript").value,
+        voice_id: currentVoiceId,
+        clip_count: +document.getElementById("clipCount").value || 3,
+        clip_duration_sec: +document.getElementById("clipDuration").value || 15,
+        clip_face_swap: clipFaceSwap,
+        clip_mode: document.getElementById("clipMode").value
+      };
+
+      const res = await fetch(`/api/videos/${currentVideoId}/batch-clip`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      pollJob(data.job_id, "render", (job) => {
+        document.getElementById("batchClipBtn").disabled = false;
+        if (job.status === "done" && Array.isArray(job.clips)) {
+          document.getElementById("outputCard").style.display = "block";
+          document.getElementById("singleOutputWrap").style.display = "none";
+          const wrap = document.getElementById("multiClipsWrap");
+          wrap.style.display = "flex";
+          wrap.innerHTML = "";
+          job.clips.forEach((c) => {
+            const box = document.createElement("div");
+            box.className = "sub-box";
+            box.innerHTML = `
+              <div style="font-weight:700;margin-bottom:6px;">Clip ${c.clip_index} (${c.start_sec}s – ${c.end_sec}s)</div>
+              <video src="${c.output_url}" controls style="margin-top:0;"></video>
+              <a href="${c.output_url}" download style="text-decoration:none;">
+                <button style="width:100%;margin-top:8px;">Download Clip ${c.clip_index} MP4</button>
+              </a>
+            `;
+            wrap.appendChild(box);
+          });
         }
       });
     }

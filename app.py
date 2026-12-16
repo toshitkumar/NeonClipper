@@ -18,7 +18,7 @@ from core.downloader import (
     get_youtube_info,
 )
 from core.facecam_detector import compute_smart_crop, detect_facecam
-from core.processor import ProcessConfig, process_video, strip_video_metadata
+from core.processor import ProcessConfig, generate_clips, process_video, strip_video_metadata
 from core.subscribe_overlay import SubscribeOverlayRenderer
 from core.voice_processor import VOICE_PRESETS
 
@@ -77,6 +77,13 @@ class ProcessRequest(BaseModel):
     subscribe_style: str = "neon_pill"
     subscribe_subtitle: str = "Subscribe for Gameplay"
     subscribe_times: Optional[str] = None
+
+
+class BatchClipRequest(ProcessRequest):
+    clip_count: int = 3
+    clip_duration_sec: float = 15.0
+    clip_face_swap: bool = False
+    clip_mode: str = "crop_9_16"
     voice_mode: str = "original"
     voice_name: str = "en-IN-PrabhatNeural"
     voice_script: Optional[str] = None
@@ -315,6 +322,101 @@ def strip_metadata_only(video_id: str):
         "output_url": f"/api/outputs/{out_name}",
         "output_name": out_name,
     }
+
+
+@app.post("/api/videos/{video_id}/batch-clip")
+def start_batch_clip(video_id: str, req: BatchClipRequest):
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+
+    v = VIDEOS[video_id]
+    job_id = uuid.uuid4().hex[:10]
+    JOBS[job_id] = {
+        "job_id": job_id,
+        "status": "running",
+        "progress": 1.0,
+        "message": "Starting Auto-Clipper...",
+        "video_id": video_id,
+        "output_url": None,
+        "clips": [],
+        "error": None,
+    }
+
+    resolved_char_swaps = []
+    vid_embs = CHAR_EMBS.get(video_id, {})
+    for sw in (req.character_swaps or []):
+        fid = sw.get("face_id")
+        cid = sw.get("character_id")
+        if fid and fid in FACES:
+            resolved_char_swaps.append({
+                "character_id": cid,
+                "face_path": FACES[fid],
+                "ref_emb": vid_embs.get(cid),
+            })
+
+    base_cfg = ProcessConfig(
+        input_path=v["path"],
+        output_path=OUTPUTS_DIR / f"clip_{video_id}_{job_id}.mp4",
+        facecam_box={"x": req.facecam_x, "y": req.facecam_y, "w": req.facecam_w, "h": req.facecam_h},
+        removal_mode=req.clip_mode,
+        handle=req.handle or "@TechwithToshit",
+        subscribe_enabled=req.subscribe_enabled,
+        subscribe_position=req.subscribe_position,
+        subscribe_start_sec=req.subscribe_start_sec,
+        subscribe_repeat_sec=req.subscribe_repeat_sec,
+        strip_metadata=req.strip_metadata,
+        content_id_mode=req.content_id_mode,
+        swap_face_path=FACES.get(req.face_id) if req.face_id else None,
+        character_swaps=resolved_char_swaps or None,
+        swap_hair=req.swap_hair,
+        swap_method=req.swap_method,
+        fast_face_swap=req.fast_face_swap,
+        subscribe_style=req.subscribe_style,
+        subscribe_subtitle=req.subscribe_subtitle,
+        subscribe_times=req.subscribe_times,
+        voice_mode=req.voice_mode,
+        voice_name=req.voice_name,
+        voice_script=req.voice_script,
+        voice_sample_path=VOICES.get(req.voice_id) if req.voice_id else None,
+    )
+
+    def _on_frame(frame):
+        import cv2
+
+        h, w = frame.shape[:2]
+        small = cv2.resize(frame, (540, int(h * (540.0 / w)))) if w > 540 else frame
+        ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        if ok:
+            _update_job(job_id, preview_jpg=buf.tobytes())
+
+    def _worker():
+        try:
+            clips = generate_clips(
+                base_cfg,
+                OUTPUTS_DIR,
+                f"batch_{video_id}_{job_id}",
+                clip_count=req.clip_count,
+                clip_duration_sec=req.clip_duration_sec,
+                clip_face_swap=req.clip_face_swap,
+                clip_mode=req.clip_mode,
+                progress_callback=lambda pct, msg: _update_job(job_id, progress=round(pct, 1), message=msg),
+                frame_callback=_on_frame,
+            )
+            for c in clips:
+                c["output_url"] = f"/api/outputs/{c['output_name']}"
+            _update_job(
+                job_id,
+                status="done",
+                progress=100.0,
+                message=f"Created {len(clips)} clip(s)!",
+                output_url=clips[0]["output_url"] if clips else None,
+                clips=clips,
+            )
+        except Exception as exc:
+            _update_job(job_id, status="error", error=str(exc), message=f"Error: {exc}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"job_id": job_id}
 
 
 @app.post("/api/videos/{video_id}/process")

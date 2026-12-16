@@ -450,3 +450,68 @@ def process_video(
         return config.output_path
     finally:
         cap.release()
+
+
+def generate_clips(
+    base_config: ProcessConfig,
+    output_dir: Path,
+    file_prefix: str,
+    clip_count: int = 3,
+    clip_duration_sec: float = 15.0,
+    clip_face_swap: bool = False,
+    clip_mode: str = "crop_9_16",
+    progress_callback: Optional[Callable[[float, str], None]] = None,
+    frame_callback: Optional[Callable[[np.ndarray], None]] = None,
+) -> List[dict]:
+    """
+    Split a video into `clip_count` clips of `clip_duration_sec` each.
+    Uses `face_swap` only when `clip_face_swap=True`, otherwise uses fast `clip_mode`
+    (e.g. crop_9_16, crop_16_9, blur, or keep_original).
+    """
+    from dataclasses import replace
+    from core.downloader import get_video_metadata
+
+    meta = get_video_metadata(base_config.input_path)
+    total_dur = max(1.0, float(meta.get("duration") or 10.0))
+    count = max(1, min(20, int(clip_count)))
+    dur = max(1.0, min(total_dur, float(clip_duration_sec)))
+
+    # Compute evenly spaced start timestamps across the video
+    if count == 1 or total_dur <= dur:
+        starts = [0.0]
+    else:
+        max_start = max(0.0, total_dur - dur)
+        starts = [round(i * (max_start / (count - 1)), 2) for i in range(count)]
+
+    actual_mode = "face_swap" if clip_face_swap else clip_mode
+    results: List[dict] = []
+
+    for idx, st in enumerate(starts, start=1):
+        en = round(min(total_dur, st + dur), 2)
+        out_name = f"{file_prefix}_clip{idx}.mp4"
+        out_path = output_dir / out_name
+
+        clip_cfg = replace(
+            base_config,
+            output_path=out_path,
+            removal_mode=actual_mode,
+            start_sec=st,
+            end_sec=en,
+        )
+
+        def _clip_prog(pct: float, msg: str, c_idx: int = idx):
+            if progress_callback:
+                overall = ((c_idx - 1) + (pct / 100.0)) / len(starts) * 100.0
+                progress_callback(min(99.0, overall), f"Clip {c_idx}/{len(starts)} ({st}s-{en}s): {msg}")
+
+        process_video(clip_cfg, progress_callback=_clip_prog, frame_callback=frame_callback)
+        results.append({
+            "clip_index": idx,
+            "start_sec": st,
+            "end_sec": en,
+            "output_name": out_name,
+        })
+
+    if progress_callback:
+        progress_callback(100.0, f"Created {len(results)} clip(s)!")
+    return results
