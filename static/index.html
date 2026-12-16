@@ -377,7 +377,14 @@
 
           <div class="sub-box">
             <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-              <label style="color:var(--neon); font-weight:700; margin:0;">Replacement Face Photo (AI Face Swap)</label>
+              <label style="color:var(--neon); font-weight:700; margin:0;">AI Face Swap — Humans &amp; Photos</label>
+              <button class="secondary" id="analyzeCharsBtn" onclick="analyzeCharacters()" disabled style="padding:5px 10px;font-size:11.5px;">Analyze Humans</button>
+            </div>
+            <div class="status-text" id="charAnalyzeStatus" style="margin-top:0;margin-bottom:8px;">Load a video to auto-detect Male/Female humans, or upload 1 global face below.</div>
+            <div id="detectedCharsContainer" style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;"></div>
+
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <label style="margin:0;font-size:12px;">Global Replacement Face (fallback for all faces)</label>
               <img id="faceThumb" class="face-thumb" alt="Face" />
             </div>
             <div class="row">
@@ -562,6 +569,8 @@
     let currentVideoId = null;
     let currentFaceId = null;
     let currentVoiceId = null;
+    let detectedChars = [];
+    let charFaceUploads = {};
     let videoMeta = { width: 1920, height: 1080, duration: 0 };
     let frameImg = new Image();
     let frameTime = 2.0;
@@ -705,7 +714,77 @@
       document.getElementById("redetectBtn").disabled = false;
       document.getElementById("renderBtn").disabled = false;
       document.getElementById("stripBtn").disabled = false;
+      document.getElementById("analyzeCharsBtn").disabled = false;
       loadFrame();
+      analyzeCharacters();
+    }
+
+    async function analyzeCharacters() {
+      if (!currentVideoId) return;
+      document.getElementById("charAnalyzeStatus").textContent = "Analyzing humans (Male/Female) in video...";
+      document.getElementById("detectedCharsContainer").innerHTML = "";
+      charFaceUploads = {};
+      try {
+        const res = await fetch(`/api/videos/${currentVideoId}/analyze-characters`, { method: "POST" });
+        const data = await res.json();
+        detectedChars = data.characters || [];
+        if (!detectedChars.length) {
+          document.getElementById("charAnalyzeStatus").textContent = "No humans detected — use Global Replacement Face below.";
+          return;
+        }
+        const males = detectedChars.filter(c => c.gender === "Male").length;
+        const females = detectedChars.filter(c => c.gender === "Female").length;
+        document.getElementById("charAnalyzeStatus").textContent =
+          `Found ${detectedChars.length} human(s): ${males} Male, ${females} Female. Upload per-character photos below:`;
+        renderCharacterSlots();
+      } catch (e) {
+        document.getElementById("charAnalyzeStatus").textContent = "Analysis skipped — use Global Replacement Face.";
+      }
+    }
+
+    function renderCharacterSlots() {
+      const wrap = document.getElementById("detectedCharsContainer");
+      wrap.innerHTML = "";
+      detectedChars.forEach((c) => {
+        const isFemale = c.gender === "Female";
+        const badge = isFemale
+          ? `<span style="background:rgba(255,36,85,0.18);color:#ff6b8b;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;">♀ Female (~${c.age}y)</span>`
+          : `<span style="background:rgba(0,229,255,0.16);color:#00e5ff;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;">♂ Male (~${c.age}y)</span>`;
+        const box = document.createElement("div");
+        box.style.cssText = "background:rgba(7,10,18,0.6);border:1px solid var(--border);border-radius:10px;padding:9px;";
+        box.innerHTML = `
+          <div class="row" style="margin-bottom:6px;">
+            ${c.thumbnail ? `<img src="${c.thumbnail}" style="width:40px;height:40px;border-radius:8px;object-fit:cover;border:1px solid var(--border);" />` : ""}
+            <div style="flex:1;">
+              <div style="font-weight:700;font-size:12.5px;">${c.label} ${badge}</div>
+              <div id="cst_${c.character_id}" style="font-size:11px;color:var(--muted);">Upload ${c.gender} photo to swap this character</div>
+            </div>
+            <img id="crep_${c.character_id}" style="width:40px;height:40px;border-radius:8px;object-fit:cover;display:none;border:1px solid var(--neon);" />
+          </div>
+          <input type="file" id="cfile_${c.character_id}" accept="image/*" style="font-size:11.5px;color:var(--muted);" onchange="uploadCharacterFace('${c.character_id}')" />
+        `;
+        wrap.appendChild(box);
+      });
+    }
+
+    async function uploadCharacterFace(charId) {
+      const inp = document.getElementById("cfile_" + charId);
+      if (!inp.files.length) return;
+      const th = document.getElementById("crep_" + charId);
+      th.src = URL.createObjectURL(inp.files[0]); th.style.display = "block";
+      document.getElementById("cst_" + charId).textContent = "Validating face...";
+      const f = new FormData(); f.append("file", inp.files[0]);
+      const res = await fetch("/api/upload-face", { method: "POST", body: f });
+      const data = await res.json();
+      if (!res.ok) {
+        delete charFaceUploads[charId];
+        document.getElementById("cst_" + charId).textContent = "Error: " + (data.detail || "No face found");
+        return;
+      }
+      charFaceUploads[charId] = data.face_id;
+      document.getElementById("removalMode").value = "face_swap";
+      updateCropPreview();
+      document.getElementById("cst_" + charId).textContent = "Ready: " + data.filename;
     }
 
     function loadFrame() {
@@ -856,8 +935,11 @@
     async function startRender() {
       if (!currentVideoId) return;
       const mode = document.getElementById("removalMode").value;
-      if (mode === "face_swap" && !currentFaceId) {
-        return alert("Please upload a replacement face photo first.");
+      const character_swaps = detectedChars
+        .filter(c => charFaceUploads[c.character_id])
+        .map(c => ({ character_id: c.character_id, face_id: charFaceUploads[c.character_id] }));
+      if (mode === "face_swap" && !currentFaceId && !character_swaps.length) {
+        return alert("Please upload a replacement face photo (per-character or global) first.");
       }
       const vmode = document.getElementById("voiceMode").value;
       if ((vmode === "clone_vc" || vmode === "clone_tts") && !currentVoiceId) {
@@ -890,6 +972,7 @@
         strip_metadata: document.getElementById("stripMeta").checked,
         content_id_mode: document.getElementById("contentIdMode").value,
         face_id: currentFaceId,
+        character_swaps: character_swaps.length ? character_swaps : null,
         swap_hair: document.getElementById("swapHair").checked,
         swap_method: document.getElementById("swapMethod").value,
         fast_face_swap: document.getElementById("fastFaceSwap").checked,

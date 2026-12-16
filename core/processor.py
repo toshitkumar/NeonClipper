@@ -2,7 +2,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 import cv2
 import numpy as np
 
@@ -27,6 +27,7 @@ class ProcessConfig:
     strip_metadata: bool = True
     content_id_mode: str = "subtle"  # off | subtle | medium
     swap_face_path: Optional[Path] = None
+    character_swaps: Optional[List[dict]] = None  # [{character_id, face_path, ref_emb}]
     swap_hair: bool = False
     swap_method: str = "ai_blend"  # ai_blend | exact
     fast_face_swap: bool = True
@@ -177,14 +178,26 @@ def process_video(
 
         # Prepare AI Face Swap if selected
         source_face = None
+        character_map = None
         if config.removal_mode == "face_swap":
-            if not config.swap_face_path or not config.swap_face_path.exists():
-                raise ValueError("Please upload a replacement face photo for AI Face Swap mode.")
             from core.face_swapper import extract_source_face, swap_faces_in_frame
 
             if progress_callback:
                 progress_callback(1.0, "Loading AI Face Swap models...")
-            source_face = extract_source_face(config.swap_face_path)
+            if config.character_swaps:
+                character_map = []
+                for sw in config.character_swaps:
+                    fp = sw.get("face_path")
+                    if fp and Path(fp).exists():
+                        character_map.append({
+                            "character_id": sw.get("character_id"),
+                            "ref_emb": sw.get("ref_emb"),
+                            "bundle": extract_source_face(fp),
+                        })
+            if not character_map:
+                if not config.swap_face_path or not config.swap_face_path.exists():
+                    raise ValueError("Please upload at least one replacement face photo for AI Face Swap mode.")
+                source_face = extract_source_face(config.swap_face_path)
 
         # Speed optimization: cap 60fps to 30fps during CPU Face Swap (2x faster, audio stays synced)
         frame_step = 1
@@ -385,7 +398,7 @@ def process_video(
                     frame = _apply_inpaint(frame, inpaint_mask)
                     if frame.shape[1] != out_w or frame.shape[0] != out_h:
                         frame = frame[:out_h, :out_w]
-                elif config.removal_mode == "face_swap" and source_face is not None:
+                elif config.removal_mode == "face_swap" and (source_face is not None or character_map):
                     if frame.shape[1] != out_w or frame.shape[0] != out_h:
                         frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
                     frame = swap_faces_in_frame(
@@ -393,6 +406,7 @@ def process_video(
                         source_face,
                         swap_hair=config.swap_hair,
                         swap_method=config.swap_method,
+                        character_map=character_map,
                     )
 
                 if config.content_id_mode != "off":

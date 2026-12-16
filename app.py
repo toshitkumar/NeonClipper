@@ -3,7 +3,7 @@ import shutil
 import threading
 import uuid
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -39,6 +39,7 @@ JOBS: Dict[str, dict] = {}
 VIDEOS: Dict[str, dict] = {}
 FACES: Dict[str, Path] = {}
 VOICES: Dict[str, Path] = {}
+CHAR_EMBS: Dict[str, dict] = {}
 
 
 class YouTubeFetchRequest(BaseModel):
@@ -69,6 +70,7 @@ class ProcessRequest(BaseModel):
     strip_metadata: bool = True
     content_id_mode: str = "subtle"
     face_id: Optional[str] = None
+    character_swaps: Optional[List[Dict[str, str]]] = None
     swap_hair: bool = False
     swap_method: str = "ai_blend"
     fast_face_swap: bool = True
@@ -259,6 +261,18 @@ def get_frame(video_id: str, t: float = 2.0):
     return Response(content=jpg, media_type="image/jpeg")
 
 
+@app.post("/api/videos/{video_id}/analyze-characters")
+def analyze_characters(video_id: str):
+    if video_id not in VIDEOS:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    from core.face_swapper import analyze_video_characters
+
+    raw_chars = analyze_video_characters(VIDEOS[video_id]["path"])
+    CHAR_EMBS[video_id] = {c["character_id"]: c.get("embedding") for c in raw_chars}
+    clean = [{k: v for k, v in c.items() if k != "embedding"} for c in raw_chars]
+    return {"video_id": video_id, "characters": clean}
+
+
 @app.post("/api/videos/{video_id}/detect-facecam")
 def redetect_facecam(video_id: str):
     if video_id not in VIDEOS:
@@ -324,6 +338,18 @@ def start_process(video_id: str, req: ProcessRequest):
         "error": None,
     }
 
+    resolved_char_swaps = []
+    vid_embs = CHAR_EMBS.get(video_id, {})
+    for sw in (req.character_swaps or []):
+        fid = sw.get("face_id")
+        cid = sw.get("character_id")
+        if fid and fid in FACES:
+            resolved_char_swaps.append({
+                "character_id": cid,
+                "face_path": FACES[fid],
+                "ref_emb": vid_embs.get(cid),
+            })
+
     cfg = ProcessConfig(
         input_path=v["path"],
         output_path=out_path,
@@ -344,6 +370,7 @@ def start_process(video_id: str, req: ProcessRequest):
         strip_metadata=req.strip_metadata,
         content_id_mode=req.content_id_mode,
         swap_face_path=FACES.get(req.face_id) if req.face_id else None,
+        character_swaps=resolved_char_swaps or None,
         swap_hair=req.swap_hair,
         swap_method=req.swap_method,
         fast_face_swap=req.fast_face_swap,

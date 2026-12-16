@@ -1,7 +1,8 @@
+import base64
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -212,14 +213,101 @@ def _transfer_region(
     return out
 
 
+def _cosine_sim(a: np.ndarray, b: np.ndarray) -> float:
+    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return float(np.dot(a, b) / (na * nb))
+
+
+def _crop_thumb_b64(frame: np.ndarray, bbox: np.ndarray) -> str:
+    fh, fw = frame.shape[:2]
+    x1, y1, x2, y2 = [int(v) for v in bbox]
+    w, h = max(1, x2 - x1), max(1, y2 - y1)
+    cx1, cy1 = max(0, int(x1 - w * 0.35)), max(0, int(y1 - h * 0.40))
+    cx2, cy2 = min(fw, int(x2 + w * 0.35)), min(fh, int(y2 + h * 0.45))
+    crop = frame[cy1:cy2, cx1:cx2]
+    if crop.size == 0:
+        return ""
+    crop = cv2.resize(crop, (112, 112), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return ("data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")) if ok else ""
+
+
+def analyze_video_characters(video_path: str | Path, sample_count: int = 10) -> List[Dict]:
+    """
+    Sample frames across the video, cluster unique humans by face embedding,
+    detect each person's gender (Male/Female) & age, and return thumbnail previews + embeddings.
+    """
+    app, _ = _ensure_models()
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise ValueError(f"Cannot open video: {video_path}")
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) or 60
+        indices = np.linspace(0, max(0, total - 1), num=min(sample_count, max(1, total)), dtype=int)
+        clusters: List[dict] = []
+        for idx in indices:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            for face in app.get(frame):
+                emb = face.normed_embedding
+                if emb is None:
+                    continue
+                x1, y1, x2, y2 = face.bbox
+                area = float((x2 - x1) * (y2 - y1))
+                g_val = int(getattr(face, "gender", 1))
+                a_val = int(getattr(face, "age", 25) or 25)
+                best_c, best_sim = None, 0.0
+                for c in clusters:
+                    sim = _cosine_sim(emb, c["mean_emb"])
+                    if sim > 0.40 and sim > best_sim:
+                        best_sim, best_c = sim, c
+                if best_c is None:
+                    clusters.append({
+                        "embs": [emb], "mean_emb": emb,
+                        "genders": [g_val], "ages": [a_val],
+                        "best_area": area, "thumb": _crop_thumb_b64(frame, face.bbox),
+                    })
+                else:
+                    best_c["embs"].append(emb)
+                    best_c["mean_emb"] = np.mean(best_c["embs"], axis=0)
+                    best_c["genders"].append(g_val)
+                    best_c["ages"].append(a_val)
+                    if area > best_c["best_area"]:
+                        best_c["best_area"] = area
+                        best_c["thumb"] = _crop_thumb_b64(frame, face.bbox)
+
+        results: List[Dict] = []
+        for i, c in enumerate(clusters, start=1):
+            males = sum(1 for g in c["genders"] if g == 1)
+            gender = "Male" if males >= (len(c["genders"]) - males) else "Female"
+            age = int(round(sum(c["ages"]) / max(1, len(c["ages"]))))
+            results.append({
+                "character_id": f"char_{i}",
+                "label": f"Character {i}",
+                "gender": gender,
+                "age": age,
+                "appearances": len(c["embs"]),
+                "thumbnail": c["thumb"],
+                "embedding": c["mean_emb"],
+            })
+        return results
+    finally:
+        cap.release()
+
+
 def swap_faces_in_frame(
     frame_bgr: np.ndarray,
-    source_bundle: SourceFaceBundle,
+    source_bundle: Optional[SourceFaceBundle],
     swap_hair: bool = False,
     swap_method: str = "ai_blend",
+    character_map: Optional[List[dict]] = None,
 ) -> np.ndarray:
     """
-    Detect all faces in frame_bgr and replace them with source_bundle.
+    Detect all faces in frame_bgr and replace them with source_bundle or per-character character_map.
     - swap_method='ai_blend': AI inswapper_128 (preserves live expressions & lip-sync) + LAB-matched hair transfer.
     - swap_method='exact': 100% identical static face + hair from uploaded photo, landmark-tracked.
     """
@@ -230,12 +318,29 @@ def swap_faces_in_frame(
 
     out = frame_bgr
     for face in target_faces:
+        chosen = source_bundle
+        if character_map:
+            best_sim = 0.25
+            matched = None
+            for item in character_map:
+                ref_emb = item.get("ref_emb")
+                if ref_emb is None:
+                    matched = item["bundle"]
+                    break
+                sim = _cosine_sim(face.normed_embedding, ref_emb)
+                if sim > best_sim:
+                    best_sim = sim
+                    matched = item["bundle"]
+            chosen = matched
+        if chosen is None:
+            continue
+
         if swap_method == "exact":
-            mask = source_bundle.full_head_mask if swap_hair else source_bundle.hair_mask
-            out = _transfer_region(out, face, source_bundle, mask, opacity=1.0)
+            mask = chosen.full_head_mask if swap_hair else chosen.hair_mask
+            out = _transfer_region(out, face, chosen, mask, opacity=1.0)
         else:
             if swap_hair:
-                out = _transfer_region(out, face, source_bundle, source_bundle.hair_mask, opacity=0.92)
-            out = swapper.get(out, face, source_bundle.face, paste_back=True)
+                out = _transfer_region(out, face, chosen, chosen.hair_mask, opacity=0.92)
+            out = swapper.get(out, face, chosen.face, paste_back=True)
             out = _sharpen_face_region(out, face.bbox)
     return out
